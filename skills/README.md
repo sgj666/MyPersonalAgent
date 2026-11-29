@@ -51,6 +51,7 @@ List all available remote skills:
 | `listening-segmenter` | 英语听力音频（mp3/m4a/wav）+ 标题 + 教材单元 | 逐句切割的 `segments/*.mp3` + `精听.html`（点播、说话人头像、中英对照）→ `artifacts/教学工具/listening/<slug>/` |
 | `homework-summary` | Card JSON + facts/stats | `{summary, grading_notes[], weak_points[3]}` JSON |
 | `teaching-advice` | 班级 + 单元 + 关注点 + `/api/teaching/facts` 的 facts/stats | `{facts[], actions[3–5]}` JSON，每条 action 可转任务 |
+| `close-reading-page` | 一篇英语课文（文本或教材截图）+ 单元 + 课文名 | 单文件精读 HTML → `websites/<单元>-<Section>-<课文名>.html`（三色重点标注、点词卡出音标/释义/用法/例句、句子成分拆解、画笔批注、背诵清单） |
 | `teaching-plan` | 学期、教材、单元范围、周数、每周课时、校历 | `{weeks[]}` JSON → `artifacts/教学工具/plan/<slug>.json`，由接口 `overwrite:false` 写入进度 |
 
 渲染（.pptx / HTML / 群图 / A4）由 `/api/teaching/render` 完成，技能不调用渲染命令。
