@@ -376,7 +376,10 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
     })
   })
 
+  // Refetched every time the `/` menu opens, so a skill created or installed
+  // during this app run is listed without a restart.
   useEffect(() => {
+    if (!slashOpen) return
     let alive = true
     void loadSlashSkills().then((list) => {
       if (alive) setSkills(list)
@@ -384,7 +387,7 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
     return () => {
       alive = false
     }
-  }, [])
+  }, [slashOpen])
 
   const runSlash = (c: SlashCommand) => {
     setSlashOpen(false)
