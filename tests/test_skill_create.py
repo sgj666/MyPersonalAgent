@@ -102,17 +102,19 @@ def test_create_refuses_a_name_already_taken(tmp_path):
     assert "first" in (_custom_dir(service) / "twice" / "SKILL.md").read_text(encoding="utf-8")
 
 
-def test_create_refuses_the_name_of_a_skill_that_ships_with_the_install(tmp_path):
-    """Startup copies every builtin skill over the workspace copy of the same
-    name, so a skill created under one would be replaced at the next restart."""
+def test_create_accepts_the_name_of_a_builtin_with_no_workspace_copy(tmp_path):
+    """Startup no longer replaces a workspace skill that shares a builtin's
+    name, so creating one is allowed and it stays the user's."""
     service = _service(tmp_path)
     builtin = tmp_path / "builtin" / "skill-creator"
     builtin.mkdir(parents=True)
     (builtin / "SKILL.md").write_text(SKILL_MD.format(name="skill-creator", desc="ships"),
                                       encoding="utf-8")
 
-    with pytest.raises(ValueError, match="built-in skill"):
-        service.create({"name": "skill-creator", "description": "mine"})
+    result = service.create({"name": "skill-creator", "description": "mine"})
+
+    assert result["name"] == "skill-creator"
+    assert "ships" in (builtin / "SKILL.md").read_text(encoding="utf-8")
 
 
 def test_create_leaves_nothing_behind_when_a_bundled_file_is_refused(tmp_path):

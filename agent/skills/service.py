@@ -317,7 +317,7 @@ class SkillService:
         Read one of a skill's files, for viewing or editing in a console.
 
         Every file is readable; ``editable`` is what says whether saving would
-        be accepted, and is false for one that ships with the installation.
+        be accepted, and is false for a file in the installation itself.
 
         :param name: skill name as listed by :meth:`query`
         :param path: a file within the skill directory, as listed by
@@ -329,16 +329,15 @@ class SkillService:
             skill holds no such file.
         """
         skill, svc, rel = self._locate(name, path)
-        shipped = self._ships_with_install(skill)
         result = svc.read_text(rel)
         result["name"] = skill.name
         result["source"] = skill.source
         result["filename"] = rel
         # Reported separately from `source`, which stays `custom` for the
-        # workspace copy of a builtin: the console needs this to say *why* it is
-        # refusing the edit, and `source` alone does not tell it.
-        result["ships_with_install"] = shipped
-        result["editable"] = result["editable"] and not shipped
+        # workspace copy of a builtin: the console labels and sorts builtins by
+        # it, and explains a refusal with it.
+        result["ships_with_install"] = self._ships_with_install(skill)
+        result["editable"] = result["editable"] and not self._is_install_copy(skill)
         return result
 
     def write_content(self, name: str, content: str,
@@ -351,12 +350,12 @@ class SkillService:
             :meth:`WorkspaceService.write_text` so a rewrite that happened
             mid-edit raises rather than being overwritten silently.
         :param path: a file within the skill directory. Defaults to SKILL.md.
-        :raises ValueError: for a skill that ships with the installation, whose
-            files do not survive an edit. See :meth:`_ships_with_install`.
+        :raises ValueError: for a file in the installation itself, which an
+            upgrade replaces. See :meth:`_is_install_copy`.
         """
         skill, svc, rel = self._locate(name, path)
-        if self._ships_with_install(skill):
-            raise ValueError(f"skill ships with the installation and is read-only: {name}")
+        if self._is_install_copy(skill):
+            raise ValueError(f"skill is part of the installation and is read-only: {name}")
 
         result = svc.write_text(rel, content, expected_mtime=expected_mtime)
         # The frontmatter holds the name and description the skill list shows,
@@ -368,21 +367,30 @@ class SkillService:
 
     def _ships_with_install(self, skill) -> bool:
         """
-        True when this skill's files come back from the installation, so an edit
-        made here would not survive.
+        True when the installation ships a skill of this name: the builtin
+        itself, or the workspace copy startup made of it.
 
-        Deliberately not just ``source == "builtin"``. Startup copies every
-        builtin skill directory into the workspace and deletes whatever was
-        there first (``_sync_builtin_skills`` in app.py), so the copy the loader
-        resolves is a ``custom`` one that is *still* replaced on the next start.
-        Offering an editor for it would throw the edit away at the next restart,
-        with nothing to say so.
+        Deliberately not just ``source == "builtin"``: the copy the loader
+        resolves for a builtin is the workspace one, whose ``source`` is
+        ``custom``. The console uses this to label and sort builtins and to keep
+        them from being deleted. Whether a file may be edited is
+        :meth:`_is_install_copy`.
         """
         if skill.source == "builtin":
             return True
         shadowed = os.path.join(self.manager.builtin_dir,
                                 os.path.basename(skill.base_dir))
         return os.path.isfile(os.path.join(shadowed, "SKILL.md"))
+
+    @staticmethod
+    def _is_install_copy(skill) -> bool:
+        """
+        True when the loader resolved the skill to the installation's own
+        directory, which an upgrade replaces (and on a server sits inside the
+        image). The workspace copy of a builtin is not one: startup never
+        overwrites it, so an edit there survives restarts and upgrades.
+        """
+        return skill.source == "builtin"
 
     def _skill(self, name: str):
         """The loaded skill of that name.
@@ -595,7 +603,6 @@ class SkillService:
             # was created in, with nothing on screen to say why.
             raise ValueError("skill description is required")
 
-        self._reject_shipped_name(name)
         skill_dir = self._safe_skill_dir(name)
         if os.path.exists(skill_dir):
             raise ValueError(f"skill already exists: {name}")
@@ -658,18 +665,6 @@ class SkillService:
                 f.write(content)
             written.append(rel)
         return written
-
-    def _reject_shipped_name(self, name: str) -> None:
-        """
-        Refuse a name the installation itself ships.
-
-        Startup copies every builtin skill over the workspace copy of the same
-        name (``_sync_builtin_skills`` in app.py), so a skill written here under
-        a builtin's name would be replaced at the next restart - silently, and
-        after the user had every reason to think it was saved.
-        """
-        if os.path.isfile(os.path.join(self.manager.builtin_dir, name, SKILL_FILE)):
-            raise ValueError(f"'{name}' is the name of a built-in skill; choose another")
 
     def _set_display_name(self, name: str, title: str) -> None:
         """

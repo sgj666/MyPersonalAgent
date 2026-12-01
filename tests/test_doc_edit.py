@@ -366,26 +366,34 @@ def test_a_path_cannot_escape_the_skill_directory(tmp_path):
     assert outside.read_text(encoding="utf-8") == "secret\n"
 
 
-def test_a_workspace_copy_of_a_builtin_skill_is_still_read_only(tmp_path):
-    """Startup deletes and re-copies every builtin skill directory into the
-    workspace (`_sync_builtin_skills` in app.py). The copy the loader resolves is
-    therefore a `custom` one that the next restart replaces regardless, so
-    `source` alone is the wrong thing to gate the editor on: an edit accepted
-    here would vanish with nothing to say so."""
+def test_a_workspace_copy_of_a_builtin_skill_is_editable(tmp_path):
+    """Startup no longer replaces the workspace copy of a builtin skill
+    (`_copy_missing_builtin_skills` in app.py), so an edit saved there survives
+    restarts and upgrades. It still reports `ships_with_install`, which the
+    console labels and sorts builtins by."""
     _skill_dir(tmp_path / "builtin", "helper", desc="the shipped one")
     custom = _skill_dir(tmp_path / "custom", "helper", desc="the local one")
     svc = _skills(tmp_path / "builtin", tmp_path / "custom")
 
     loaded = svc.read_content("helper")
     assert loaded["source"] == "custom"
-    assert loaded["editable"] is False
-    # `source` says `custom` here, so it cannot be what the console explains the
-    # refusal with - hence the separate flag.
+    assert loaded["editable"] is True
     assert loaded["ships_with_install"] is True
 
+    svc.write_content("helper", SKILL_MD.format(name="helper", desc="edited"))
+    assert "edited" in custom.read_text(encoding="utf-8")
+    assert "the shipped one" in (tmp_path / "builtin" / "helper" / "SKILL.md").read_text(encoding="utf-8")
+
+
+def test_a_builtin_skill_in_the_installation_stays_read_only(tmp_path):
+    """The installation's own copy is replaced by an upgrade, so writing to it
+    is still refused."""
+    builtin = _skill_dir(tmp_path / "builtin", "image-maker", desc="the shipped one")
+    svc = _skills(tmp_path / "builtin", tmp_path / "custom")
+
     with pytest.raises(ValueError):
-        svc.write_content("helper", SKILL_MD.format(name="helper", desc="edited"))
-    assert "the local one" in custom.read_text(encoding="utf-8")
+        svc.write_content("image-maker", SKILL_MD.format(name="image-maker", desc="edited"))
+    assert "the shipped one" in builtin.read_text(encoding="utf-8")
 
 
 def test_write_content_refreshes_what_the_skill_list_shows(tmp_path):

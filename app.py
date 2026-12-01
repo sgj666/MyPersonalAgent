@@ -705,10 +705,39 @@ def _warn_if_legacy_workspace_data_exists():
         logger.warning(f"[App] Legacy workspace check failed: {e}")
 
 
-def _sync_builtin_skills():
-    """Sync builtin skills from project skills/ into every enabled Agent's
-    workspace, so a newly configured Agent is not born without them."""
+def _copy_missing_builtin_skills(builtin_dir: str, custom_dir: str) -> int:
+    """Copy each builtin skill into custom_dir unless a skill of that name is
+    already there.
+
+    A local skill with a builtin's name is never replaced: it may have been
+    edited by the teacher or the Agent, and a deploy or restart must not throw
+    that work away. The cost is that an updated builtin does not reach a
+    workspace that already has the skill. Returns the number of skills copied.
+    """
     import shutil
+
+    copied = 0
+    for name in os.listdir(builtin_dir):
+        src = os.path.join(builtin_dir, name)
+        if not os.path.isdir(src) or not os.path.isfile(os.path.join(src, "SKILL.md")):
+            continue
+
+        dst = os.path.join(custom_dir, name)
+        if os.path.exists(dst):
+            continue
+
+        try:
+            shutil.copytree(src, dst)
+            copied += 1
+        except Exception as e:
+            logger.warning(f"[App] Failed to copy builtin skill '{name}': {e}")
+    return copied
+
+
+def _sync_builtin_skills():
+    """Copy builtin skills from project skills/ into every enabled Agent's
+    workspace, so a newly configured Agent is not born without them. Skills the
+    workspace already has are left untouched."""
     try:
         from agent.registry import get_agent_registry
         from common.runtime_identity import RuntimeIdentity
@@ -723,22 +752,10 @@ def _sync_builtin_skills():
             custom_dir = str(
                 skills_dir(RuntimeIdentity(agent_id=profile.id), ensure=True)
             )
-            synced = 0
-            for name in os.listdir(builtin_dir):
-                src = os.path.join(builtin_dir, name)
-                if not os.path.isdir(src) or not os.path.isfile(os.path.join(src, "SKILL.md")):
-                    continue
-                dst = os.path.join(custom_dir, name)
-                try:
-                    if os.path.isdir(dst):
-                        shutil.rmtree(dst)
-                    shutil.copytree(src, dst)
-                    synced += 1
-                except Exception as e:
-                    logger.warning(f"[App] Failed to sync builtin skill '{name}': {e}")
-            if synced:
+            copied = _copy_missing_builtin_skills(builtin_dir, custom_dir)
+            if copied:
                 logger.info(
-                    f"[App] Synced {synced} builtin skill(s) to workspace of "
+                    f"[App] Copied {copied} missing builtin skill(s) to workspace of "
                     f"agent '{profile.id}'"
                 )
     except Exception as e:
