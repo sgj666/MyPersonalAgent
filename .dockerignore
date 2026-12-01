@@ -1,0 +1,26 @@
+# Never bake secrets or local runtime state into the image.
+config.json
+.env
+.env.*
+*.pkl
+user_datas.pkl
+run.log
+.preview_secret
+
+# Dev-only trees (also keeps the build context small).
+.git
+.github
+.venv
+venv
+desktop
+tests
+docs
+tmp
+__pycache__
+**/__pycache__
+*.pyc
+.pytest_cache
+.ruff_cache
+.DS_Store
+._*
+**/._*

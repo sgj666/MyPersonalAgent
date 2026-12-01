@@ -72,6 +72,26 @@
 .dark .art-chip:hover { color: rgb(var(--cw-slate-200)); }
 .dark .art-chip.active { background: rgba(255, 255, 255, 0.12); color: rgb(var(--cw-slate-100)); box-shadow: none; }
 
+.art-clear-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    border: 1px solid rgb(var(--cw-slate-200));
+    background: rgb(var(--cw-slate-50));
+    color: rgb(var(--cw-slate-500));
+    cursor: pointer;
+    transition: color .15s, border-color .15s, background .15s;
+}
+.art-clear-btn:hover {
+    color: rgb(var(--cw-red-500, 239 68 68));
+    border-color: rgb(var(--cw-red-400, 248 113 113));
+    background: rgb(var(--cw-red-50, 254 242 242));
+}
+.art-tool-remove:hover { color: rgb(var(--cw-red-500, 239 68 68)); }
+
 .art-search {
     display: flex;
     align-items: center;

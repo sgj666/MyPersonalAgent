@@ -299,6 +299,26 @@ def _validated_password(raw) -> str:
     return password
 
 
+def _default_agent_id() -> str:
+    """The instance's default Agent (青禾), which every account shares by default."""
+    from agent.registry import get_agent_registry
+
+    return get_agent_registry().default_agent_id
+
+
+def _account_agent_id() -> str:
+    """The Agent a newly registered account is bound to.
+
+    ``COW_ACCOUNT_AGENT_PER_USER=1`` restores one private Agent per account; the
+    default is the shared workbench Agent, so a new teacher lands in the same
+    workspace instead of an empty one.
+    """
+    if os.environ.get("COW_ACCOUNT_AGENT_PER_USER") == "1":
+        return ""  # filled in by the caller (t_<uid>)
+    return _default_agent_id()
+
+
+
 def _create_teacher_agent(agent_id: str, name: str) -> str:
     """Create the Agent that is this teacher's workspace, and return its path.
 
@@ -367,13 +387,20 @@ def _unauthorized() -> None:
 class AccountRegisterHandler:
     """Create an account, its Agent, and the session for it.
 
-    Open by design: this endpoint is how the first account comes into being on a
-    fresh instance, and how a teacher adds a colleague. It creates a new tenant
-    with an empty workspace; it never grants access to an existing one.
+    Open only for the bootstrap account: on a fresh instance there is nobody to
+    authenticate as, so the first account has to be creatable anonymously. Once
+    ``users.json`` exists the endpoint requires a signed-in account, otherwise
+    anyone who can reach the console could mint a tenant that then spends the
+    instance's API keys. It creates a new tenant with an empty workspace; it
+    never grants access to an existing one.
     """
 
     def POST(self):
         body = _request_body()
+        if accounts_enabled():
+            _require_auth()
+            if _account_identity() is None:
+                _unauthorized()
         try:
             username = _validated_username(body.get("username"))
             password = _validated_password(body.get("password"))
@@ -395,7 +422,12 @@ class AccountRegisterHandler:
                                        "message": "Username already registered"})
 
             user_id = uuid.uuid4().hex[:12]
-            agent_id = f"t_{user_id}"
+            # Accounts share the instance's default Agent (青禾). This install is
+            # one teacher's workbench: an extra Agent per account would fork the
+            # workspace (timetable, knowledge, skills) and nothing would be where
+            # the teacher left it. Set COW_ACCOUNT_AGENT_PER_USER=1 to go back to
+            # one private Agent per account.
+            agent_id = _account_agent_id() or f"t_{user_id}"
             salt = _new_salt()
             user = {
                 "id": user_id,
@@ -406,12 +438,13 @@ class AccountRegisterHandler:
                 "salt": salt.hex(),
                 "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             }
-            try:
-                _create_teacher_agent(agent_id, name)
-            except Exception as e:
-                logger.error(f"[Account] could not create the Agent for '{username}': {e}")
-                return _json_response({"status": "error", "reason": "agent",
-                                       "message": "Could not create the workspace"})
+            if _account_agent_id() != _default_agent_id():
+                try:
+                    _create_teacher_agent(agent_id, name)
+                except Exception as e:
+                    logger.error(f"[Account] could not create the Agent for '{username}': {e}")
+                    return _json_response({"status": "error", "reason": "agent",
+                                           "message": "Could not create the workspace"})
             users["users"].append(user)
             try:
                 _save_users(users)
@@ -425,6 +458,137 @@ class AccountRegisterHandler:
         logger.info(f"[Account] registered '{username}' as agent '{agent_id}'")
         return _json_response({"status": "success", "token": token, "user": _public_user(user)})
 
+
+
+
+def reconcile_teachers() -> int:
+    """Re-add teacher Agents that went missing from the roster.
+
+    ``team.json`` is the roster, and a writer holding a snapshot taken before an
+    Agent existed can put the file back without it. ``users.json`` is the
+    account store and cannot lose an account that way, so it wins: every account
+    whose Agent is absent from the roster gets the entry back, and a workspace
+    that is genuinely gone is re-created empty.
+
+    :return: how many Agents were re-added (0 on a healthy instance).
+    """
+    if not accounts_enabled():
+        return 0
+    try:
+        users = _load_users()["users"]
+    except AccountStoreError as e:
+        logger.error(f"[Account] roster reconcile skipped: {e}")
+        return 0
+
+    from agent.admin import get_agent_admin_service
+
+    service = get_agent_admin_service()
+    snapshot = service.snapshot()
+    agents = list(snapshot.get("agents") or [])
+    known = {str(a.get("id") or "") for a in agents}
+
+    repaired = 0
+    for user in users:
+        if not isinstance(user, dict):
+            continue
+        agent_id = str(user.get("agent_id") or "")
+        if not agent_id or agent_id in known:
+            continue
+        name = str(user.get("name") or user.get("username") or agent_id)
+        try:
+            # Re-creating through create_agent would refuse: it insists on an
+            # empty workspace, and a recovered Agent normally still has its data.
+            workspace = service._instance_root(service._load()) / "agents" / agent_id
+            if not workspace.exists():
+                _create_teacher_agent(agent_id, name)
+            agents.append({"id": agent_id, "name": name, "enabled": True})
+            known.add(agent_id)
+            repaired += 1
+            logger.warning(f"[Account] re-added missing Agent '{agent_id}' for '{user.get('username')}'")
+        except Exception as e:
+            logger.error(f"[Account] could not re-add Agent '{agent_id}': {e}")
+
+    if repaired:
+        try:
+            service._commit({"agents": agents}, snapshot.get("revision"))
+        except Exception as e:
+            logger.error(f"[Account] roster repair could not be saved: {e}")
+            return 0
+    return repaired
+
+
+class AccountPasswordHandler:
+    """Change the signed-in account's own password.
+
+    No admin override: the caller proves ownership with the current password,
+    which is also what keeps a stolen session token from being turned into a
+    permanent takeover. The session token itself is not rotated — it is signed
+    with ``web_secret``, not derived from the password, so other devices stay
+    signed in. Delete ``system/web_secret`` to sign everyone out.
+    """
+
+    def POST(self):
+        if not accounts_enabled():
+            _discard_request_body()
+            return _json_response({"status": "error", "reason": "account_mode",
+                                   "message": "This console has no teacher accounts"})
+        _require_auth()
+        if _account_identity() is None:
+            _unauthorized()
+        claims = read_account_token(_presented_token())
+        if not claims:
+            _unauthorized()
+
+        body = _request_body()
+        old_password = str(body.get("old_password") or "")
+        if not old_password:
+            return _json_response({"status": "error", "reason": "invalid",
+                                   "message": "current password required"})
+        try:
+            new_password = _validated_password(body.get("new_password"))
+        except ValueError as e:
+            return _json_response({"status": "error", "reason": "invalid", "message": str(e)})
+
+        client = _client_ip()
+        scope = _limiter_scope(client)
+        wait = _login_limiter.locked_for(scope, client)
+        if wait:
+            return _json_response({"status": "error", "reason": "locked", "retry_after": wait,
+                                   "message": f"Too many attempts. Try again in {wait} seconds"})
+
+        with _store_lock:
+            try:
+                users = _load_users()
+            except AccountStoreError as e:
+                logger.error(f"[Account] password change failed: {e}")
+                return _json_response({"status": "error", "reason": "store",
+                                       "message": "Account store unavailable"})
+            user = next(
+                (u for u in users["users"]
+                 if isinstance(u, dict) and u.get("id") == claims["uid"]),
+                None,
+            )
+            if user is None:
+                _unauthorized()
+            if not _verify_password(user, old_password):
+                _login_limiter.failed(scope, client)
+                logger.warning(f"[Account] wrong current password from {client} for '{user.get('username')}'")
+                return _json_response({"status": "error", "reason": "wrong_password",
+                                       "message": "Wrong current password"})
+
+            salt = _new_salt()
+            user["salt"] = salt.hex()
+            user["password_hash"] = _hash_password(new_password, salt)
+            try:
+                _save_users(users)
+            except (OSError, AccountStoreError) as e:
+                logger.error(f"[Account] could not save new password: {e}")
+                return _json_response({"status": "error", "reason": "store",
+                                       "message": "Account store unavailable"})
+
+        _login_limiter.succeeded(scope, client)
+        logger.info(f"[Account] password changed for '{user.get('username')}'")
+        return _json_response({"status": "success"})
 
 class AccountLoginHandler:
     def POST(self):

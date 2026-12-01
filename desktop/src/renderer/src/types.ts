@@ -35,6 +35,9 @@ export interface ElectronAPI {
   /** This machine's IPv4 addresses on private networks. */
   getLanAddresses?: () => Promise<string[]>
   restartBackend: () => Promise<boolean>
+  /** Local (bundled Python backend) or a CowAgent server elsewhere. */
+  getServerConfig?: () => Promise<{ mode: 'local' | 'remote'; url: string }>
+  setServerConfig?: (config: { mode?: 'local' | 'remote'; url?: string }) => Promise<{ mode: 'local' | 'remote'; url: string }>
   selectDirectory: () => Promise<string | null>
   selectFile: (filters?: { name: string; extensions: string[] }[]) => Promise<string | null>
   /** Open a local file with the OS default app. Resolves to '' on success. */
@@ -133,6 +136,8 @@ export interface BackendStatusEvent {
   // process is restarting it.
   status: 'ready' | 'error' | 'starting' | 'lost'
   port?: number
+  /** Set on 'ready' in remote mode: the server this window talks to. */
+  remoteUrl?: string
   error?: string
   // Present on 'error': lets the UI explain the specific failure and what to
   // do about it, rather than falling back to one generic sentence.

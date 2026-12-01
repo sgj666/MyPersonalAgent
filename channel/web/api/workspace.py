@@ -18,6 +18,7 @@ from channel.web.core._common import (
     _is_path_allowed,
     _get_workspace_root,
     _require_auth,
+    _scoped_agent_id,
 )
 from common.log import logger
 
@@ -73,7 +74,7 @@ class WorkspaceTreeHandler:
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
             params = web.input(path='', show_hidden='', session='', agent='', agent_id='')
-            svc = _workspace_service(params.session or None, params.agent or params.agent_id or None)
+            svc = _workspace_service(params.session or None, _scoped_agent_id(params))
             result = svc.list_dir(params.path, show_hidden=params.show_hidden == '1')
             result["entries"] = [_decorate_entry(svc, e) for e in result["entries"]]
             return json.dumps({"status": "success", **result}, ensure_ascii=False)
@@ -94,7 +95,7 @@ class WorkspaceSearchHandler:
                 limit = max(1, min(100, int(params.limit)))
             except (TypeError, ValueError):
                 limit = 30
-            svc = _workspace_service(params.session or None, params.agent or params.agent_id or None)
+            svc = _workspace_service(params.session or None, _scoped_agent_id(params))
             result = svc.search(params.q, limit=limit)
             result["results"] = [_decorate_entry(svc, e) for e in result["results"]]
             return json.dumps({"status": "success", **result}, ensure_ascii=False)
@@ -121,7 +122,7 @@ class WorkspaceResolveHandler:
             if not raw_path:
                 return json.dumps({"status": "error", "message": "path is required"})
 
-            svc = _workspace_service(params.session or None, params.agent or params.agent_id or None)
+            svc = _workspace_service(params.session or None, _scoped_agent_id(params))
             if os.path.isabs(os.path.expanduser(raw_path)):
                 abs_path = os.path.realpath(os.path.expanduser(raw_path))
                 if not _is_path_allowed(abs_path):
@@ -147,7 +148,7 @@ class WorkspaceResolveHandler:
                     # Memory/knowledge live in state_root, not the project. Retry
                     # there so their cards still preview when a project is open.
                     if _is_system_asset_rel(raw_path):
-                        entry = _system_workspace_service(params.agent or params.agent_id or None, raw_path).stat_file(raw_path)
+                        entry = _system_workspace_service(_scoped_agent_id(params), raw_path).stat_file(raw_path)
                     else:
                         raise
 
@@ -169,7 +170,7 @@ class WorkspaceMetaHandler:
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
             params = web.input(session='', agent='', agent_id='')
-            svc = _workspace_service(params.session or None, params.agent or params.agent_id or None)
+            svc = _workspace_service(params.session or None, _scoped_agent_id(params))
             return json.dumps({"status": "success", **svc.meta()}, ensure_ascii=False)
         except Exception as e:
             logger.error(f"[WebChannel] Workspace meta error: {e}")
@@ -242,7 +243,7 @@ class WorkspaceReadHandler:
             raw_path = (params.path or '').strip()
             if not raw_path:
                 return json.dumps({"status": "error", "message": "path is required"})
-            svc, rel = _editable_target(raw_path, params.session or None, params.agent or params.agent_id or None)
+            svc, rel = _editable_target(raw_path, params.session or None, _scoped_agent_id(params))
             return json.dumps({"status": "success", **svc.read_text(rel)}, ensure_ascii=False)
         except (ValueError, FileNotFoundError) as e:
             return json.dumps({"status": "error", "message": str(e)})
@@ -335,7 +336,7 @@ class ProjectsHandler:
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
             params = web.input(session='', agent='', agent_id='')
-            state = _project_state(params.session or None, params.agent or params.agent_id or None)
+            state = _project_state(params.session or None, _scoped_agent_id(params))
             return json.dumps({"status": "success", **state}, ensure_ascii=False)
         except Exception as e:
             logger.error(f"[WebChannel] Projects list error: {e}")

@@ -2399,8 +2399,32 @@ class ApiClient {
   // Auth (web_password) — placeholder for future use
   // ---------------------------------------------------------
 
-  async authCheck(): Promise<{ status: string; auth_required: boolean; authenticated?: boolean }> {
+  async authCheck(): Promise<{
+    status: string
+    auth_required: boolean
+    authenticated?: boolean
+    /** Present when the console uses teacher accounts instead of a password. */
+    account_mode?: boolean
+    registration_open?: boolean
+  }> {
     return this.request('/auth/check')
+  }
+
+  /**
+   * Sign in to a console that uses teacher accounts.
+   *
+   * `/auth/login` answers `account_mode` for those, so the two logins are
+   * separate calls rather than one with an optional username.
+   */
+  async authLoginAccount(username: string, password: string): Promise<ApiResult & { token?: string; reason?: string; retry_after?: number }> {
+    const res = await this.request<ApiResult & { token?: string; reason?: string; retry_after?: number }>(
+      '/api/account/login',
+      { method: 'POST', body: JSON.stringify({ username, password }) },
+    )
+    if (res.status === 'success' && res.token) {
+      this.setAuthToken(res.token)
+    }
+    return res
   }
 
   async authLogin(password: string): Promise<ApiResult & { token?: string; reason?: string; retry_after?: number }> {
@@ -2412,6 +2436,14 @@ class ApiClient {
       this.setAuthToken(res.token)
     }
     return res
+  }
+
+  /** Change the signed-in teacher account's own password. */
+  async changeAccountPassword(oldPassword: string, newPassword: string): Promise<ApiResult & { reason?: string }> {
+    return this.request('/api/account/password', {
+      method: 'POST',
+      body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }),
+    })
   }
 
   async authLogout(): Promise<ApiResult> {

@@ -120,6 +120,10 @@ class AuthCheckHandler:
                   "authenticated": bool(_check_auth())}
         if account_mode:
             answer["account_mode"] = True
+            # Closed once accounts exist: POST /api/account/register needs a
+            # signed-in caller from then on, so the login page must not offer a
+            # 注册 tab that can only answer 401.
+            answer["registration_open"] = False
         return json.dumps(answer)
 
 

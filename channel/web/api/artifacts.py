@@ -106,7 +106,13 @@ class ArtifactsHandler:
                 return "" if agent_id == default_id else agent_id
 
             scope = (params.scope or "all").strip()
-            if scope == "all":
+            # In account mode the token names the tenant; listing "all" would
+            # show another teacher's file names and paths.
+            from channel.web.core._common import _scoped_agent_id
+            own = _scoped_agent_id(params)
+            if own:
+                agent_ids = [stored_id(own)]
+            elif scope == "all":
                 agent_ids = [stored_id(aid) for aid in profiles]
             elif scope in profiles:
                 agent_ids = [stored_id(scope)]
@@ -163,7 +169,9 @@ class ArtifactAddHandler:
                 turn_seq = None
 
             registry = get_agent_registry()
-            profile = registry.get(data.get("agent_id") or None, require_enabled=False)
+            from channel.web.core._common import _scoped_agent_id
+
+            profile = registry.get(_scoped_agent_id(data) or None, require_enabled=False)
             store = get_conversation_store(profile.workspace)
             store.record_artifacts(
                 session_id,
@@ -192,7 +200,9 @@ class ArtifactPinHandler:
             from agent.memory import get_conversation_store
             from agent.registry import get_agent_registry
 
-            profile = get_agent_registry().get(data.get("agent_id") or None, require_enabled=False)
+            from channel.web.core._common import _scoped_agent_id
+
+            profile = get_agent_registry().get(_scoped_agent_id(data) or None, require_enabled=False)
             pinned_at = get_conversation_store(profile.workspace).set_artifact_pinned(
                 artifact_id, bool(data.get("pinned")),
             )
@@ -221,7 +231,9 @@ class ArtifactRenameHandler:
             from agent.memory import get_conversation_store
             from agent.registry import get_agent_registry
 
-            profile = get_agent_registry().get(data.get("agent_id") or None, require_enabled=False)
+            from channel.web.core._common import _scoped_agent_id
+
+            profile = get_agent_registry().get(_scoped_agent_id(data) or None, require_enabled=False)
             if not get_conversation_store(profile.workspace).set_artifact_title(artifact_id, title):
                 return json.dumps({"status": "error", "message": "artifact not found"})
             return json.dumps({"status": "success", "title": title}, ensure_ascii=False)
@@ -231,19 +243,41 @@ class ArtifactRenameHandler:
 
 
 class ArtifactDeleteHandler:
-    """POST /api/artifacts/delete {id, agent_id}: forget one entry, keep the file."""
+    """POST /api/artifacts/delete {id | ids, agent_id}: forget entries, keep the files.
+
+    Accepts a list so the console can clear a whole page of entries (or every
+    entry left over from another machine, whose paths no longer resolve) without
+    one request per card.
+    """
 
     def POST(self):
         _require_auth()
         web.header('Content-Type', 'application/json; charset=utf-8')
         try:
             data = json.loads(web.data() or b"{}")
-            artifact_id = int(data.get("id"))
+            raw_ids = data.get("ids")
+            if raw_ids is None:
+                raw_ids = [data.get("id")]
+            ids = []
+            for value in raw_ids:
+                if value is None or value == "":
+                    continue
+                ids.append(int(value))
+            if not ids:
+                return json.dumps({"status": "error", "message": "id or ids is required"})
+
             from agent.memory import get_conversation_store
             from agent.registry import get_agent_registry
+            from channel.web.core._common import _scoped_agent_id
 
-            profile = get_agent_registry().get(data.get("agent_id") or None, require_enabled=False)
-            removed = get_conversation_store(profile.workspace).delete_artifact(artifact_id)
+            profile = get_agent_registry().get(
+                _scoped_agent_id(data) or None, require_enabled=False
+            )
+            store = get_conversation_store(profile.workspace)
+            removed = 0
+            for artifact_id in ids:
+                if store.delete_artifact(artifact_id):
+                    removed += 1
             return json.dumps({"status": "success", "removed": removed})
         except Exception as e:
             logger.error(f"[WebChannel] Artifact delete error: {e}")

@@ -637,6 +637,58 @@ function updatePasswordStrength(pwd) {
     el.textContent = t(`config_password_${level}`);
 }
 
+/**
+ * Teacher accounts own their password; config.json's web_password is only read
+ * by single-password consoles, so the two forms swap instead of both showing.
+ */
+function refreshAccountPasswordSection() {
+    const block = document.getElementById('cfg-account-password');
+    if (!block) return;
+    fetch('/auth/check').then(r => r.json()).then(data => {
+        const accountMode = !!(data && data.account_mode);
+        block.classList.toggle('hidden', !accountMode);
+        document.getElementById('cfg-legacy-password-block')?.classList.toggle('hidden', accountMode);
+        document.getElementById('cfg-legacy-password-save')?.classList.toggle('hidden', accountMode);
+    }).catch(() => {});
+}
+
+function saveAccountPassword() {
+    const oldInput = document.getElementById('cfg-account-old');
+    const newInput = document.getElementById('cfg-account-new');
+    if (!oldInput || !newInput) return;
+    const oldPwd = oldInput.value;
+    const newPwd = newInput.value;
+    if (!oldPwd || !newPwd) {
+        showStatus('cfg-account-status', 'config_password_required', true);
+        return;
+    }
+    if (passwordStrength(newPwd) === 'short') {
+        showStatus('cfg-account-status', 'config_password_short', true);
+        return;
+    }
+    const btn = document.getElementById('cfg-account-save');
+    btn.disabled = true;
+    fetch('/api/account/password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ old_password: oldPwd, new_password: newPwd })
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.status === 'success') {
+            oldInput.value = '';
+            newInput.value = '';
+            showStatus('cfg-account-status', 'config_password_changed', false);
+        } else if (data.reason === 'wrong_password') {
+            showStatus('cfg-account-status', 'config_password_wrong_current', true);
+        } else {
+            showStatus('cfg-account-status', 'config_save_error', true);
+        }
+    })
+    .catch(() => showStatus('cfg-account-status', 'config_save_error', true))
+    .finally(() => { btn.disabled = false; });
+}
+
 function savePasswordConfig() {
     const input = document.getElementById('cfg-password');
     if (input.dataset.masked === '1') {
@@ -701,6 +753,7 @@ function loadConfigView() {
         initConfigView(data);
     }).catch(() => {});
     loadExternalApi();
+    refreshAccountPasswordSection();
 }
 
 // ---- Chat API card: the OpenAI-compatible /v1 endpoint ----------------------

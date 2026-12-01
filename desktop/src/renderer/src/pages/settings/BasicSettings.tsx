@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react'
-import { Cpu, Bot, ShieldCheck, Settings, Eye, EyeOff, ArrowRight, Loader2 } from 'lucide-react'
+import { Cpu, Bot, ShieldCheck, Settings, Eye, EyeOff, ArrowRight, Loader2, Server } from 'lucide-react'
 import { t, getLang, setLang, localizedLabel, type Lang } from '../../i18n'
 import apiClient from '../../api/client'
 import { product } from '@product'
@@ -53,6 +53,72 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
   focusPassword,
   onPasswordFocused,
 }) => {
+
+  // Local vs remote backend. Saved through the shell (it decides whether to
+  // spawn the bundled Python backend), so it is not part of config.json.
+  const [serverMode, setServerMode] = useState<'local' | 'remote'>('local')
+  const [serverUrl, setServerUrl] = useState('')
+  // SaveRow prints the status as text, so this holds copy rather than a code.
+  const [serverStatus, setServerStatus] = useState('')
+
+  // With teacher accounts, config.json's web_password is not consulted by the
+  // login route at all, so that field is replaced by a real change-password
+  // form rather than left there looking like it works.
+  const [accountMode, setAccountMode] = useState(false)
+  const [oldPw, setOldPw] = useState('')
+  const [newPw, setNewPw] = useState('')
+  const [acctPwStatus, setAcctPwStatus] = useState('')
+
+  useEffect(() => {
+    apiClient
+      .authCheck()
+      .then((res) => setAccountMode(!!res.account_mode))
+      .catch(() => {})
+  }, [])
+
+  const saveAccountPassword = async () => {
+    if (!oldPw || !newPw) return
+    try {
+      const res = await apiClient.changeAccountPassword(oldPw, newPw)
+      if (res.status === 'success') {
+        setAcctPwStatus(t('config_password_changed'))
+        setOldPw('')
+        setNewPw('')
+      } else if (res.reason === 'wrong_password') {
+        setAcctPwStatus(t('config_password_wrong_current'))
+      } else {
+        setAcctPwStatus(res.message || t('config_save_error'))
+      }
+    } catch {
+      setAcctPwStatus(t('config_save_error'))
+    }
+    setTimeout(() => setAcctPwStatus(''), 4000)
+  }
+
+  useEffect(() => {
+    window.electronAPI
+      ?.getServerConfig?.()
+      .then((cfg) => {
+        if (!cfg) return
+        setServerMode(cfg.mode)
+        setServerUrl(cfg.url)
+      })
+      .catch(() => {})
+  }, [])
+
+  const saveServer = async () => {
+    if (!window.electronAPI?.setServerConfig) return
+    try {
+      await window.electronAPI.setServerConfig({ mode: serverMode, url: serverUrl.trim() })
+      setServerStatus(t('config_saved'))
+      // The window is pointed at the old backend; a reload re-runs useBackend
+      // against the new one instead of leaving every request on the stale URL.
+      setTimeout(() => window.location.reload(), 700)
+    } catch (e) {
+      setServerStatus(e instanceof Error ? e.message : t('config_save_error'))
+      setTimeout(() => setServerStatus(''), 4000)
+    }
+  }
   const [config, setConfig] = useState<ConfigData | null>(null)
   const [loading, setLoading] = useState(true)
   // When arriving from the context pie's "Config" action, scroll to and briefly
@@ -679,42 +745,101 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
             />
             {permStatus && <p className="text-xs text-accent mt-1">{permStatus}</p>}
           </Field>
-          <Field label={t('config_password')} hint={pwStrength ? undefined : t('config_password_hint')}>
-            <div className="relative">
-              <TextInput
-                id={PASSWORD_INPUT_ID}
-                type={pwVisible ? 'text' : 'password'}
-                className="pr-10"
-                value={password}
-                placeholder={t('config_password_placeholder')}
-                onFocus={(e) => {
-                  const input = e.currentTarget
-                  setTimeout(() => input.setSelectionRange(input.value.length, input.value.length))
-                }}
-                onChange={(e) => {
-                  const value = e.target.value
-                  // Browser access only has a mask, which can only go as a
-                  // whole: deleting empties the field, typing replaces it.
-                  const masked = !hasRealPassword && !pwDirty && MASK_RE.test(password)
-                  setPassword(!masked ? value : value.length < password.length ? '' : value.replace(/[*•]/g, ''))
-                  setPwDirty(true)
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => setPwVisible((v) => !v)}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-content-tertiary hover:text-content-secondary cursor-pointer p-1"
-              >
-                {pwVisible ? <EyeOff size={14} /> : <Eye size={14} />}
-              </button>
+          {/* Teacher accounts own the password; the web_password field above is
+              only consulted by single-password consoles. */}
+          {!accountMode && (
+            <>
+            <Field label={t('config_password')} hint={pwStrength ? undefined : t('config_password_hint')}>
+              <div className="relative">
+                <TextInput
+                  id={PASSWORD_INPUT_ID}
+                  type={pwVisible ? 'text' : 'password'}
+                  className="pr-10"
+                  value={password}
+                  placeholder={t('config_password_placeholder')}
+                  onFocus={(e) => {
+                    const input = e.currentTarget
+                    setTimeout(() => input.setSelectionRange(input.value.length, input.value.length))
+                  }}
+                  onChange={(e) => {
+                    const value = e.target.value
+                    // Browser access only has a mask, which can only go as a
+                    // whole: deleting empties the field, typing replaces it.
+                    const masked = !hasRealPassword && !pwDirty && MASK_RE.test(password)
+                    setPassword(!masked ? value : value.length < password.length ? '' : value.replace(/[*•]/g, ''))
+                    setPwDirty(true)
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setPwVisible((v) => !v)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-content-tertiary hover:text-content-secondary cursor-pointer p-1"
+                >
+                  {pwVisible ? <EyeOff size={14} /> : <Eye size={14} />}
+                </button>
+              </div>
+              {pwStrength && (
+                <p className={`text-xs mt-1 ${PW_STRENGTH_COLOR[pwStrength]}`}>
+                  {t(`config_password_${pwStrength}`)}
+                </p>
+              )}
+            </Field>
+            <SaveRow status={pwStatus} onSave={savePassword} />
+            </>
+          )}
+          {accountMode && (
+            <div className="space-y-3">
+              <Field label={t('config_password_current')}>
+                <TextInput
+                  type="password"
+                  value={oldPw}
+                  autoComplete="current-password"
+                  onChange={(e) => setOldPw(e.target.value)}
+                />
+              </Field>
+              <Field label={t('config_password_new')} hint={t('config_password_hint')}>
+                <TextInput
+                  type="password"
+                  value={newPw}
+                  autoComplete="new-password"
+                  onChange={(e) => setNewPw(e.target.value)}
+                />
+              </Field>
+              <SaveRow status={acctPwStatus} onSave={saveAccountPassword} />
             </div>
-            {pwStrength && (
-              <p className={`text-xs mt-1 ${PW_STRENGTH_COLOR[pwStrength]}`}>
-                {t(`config_password_${pwStrength}`)}
-              </p>
-            )}
+          )}
+        </div>
+      </Card>
+
+      {/* Server — which backend this client talks to */}
+      <Card icon={<Server size={16} />} title={t('config_server')}>
+        <div className="space-y-4">
+          <Field label={t('config_server_mode')} hint={t('config_server_mode_hint')}>
+            <Dropdown
+              value={serverMode}
+              options={[
+                { value: 'local', label: t('config_server_local') },
+                { value: 'remote', label: t('config_server_remote') },
+              ]}
+              onChange={(v) => {
+                setServerMode(v as 'local' | 'remote')
+                setServerStatus('')
+              }}
+            />
           </Field>
-          <SaveRow status={pwStatus} onSave={savePassword} />
+          {serverMode === 'remote' && (
+            <Field label={t('config_server_url')} hint={t('config_server_url_hint')}>
+              <TextInput
+                value={serverUrl}
+                onChange={(e) => {
+                  setServerUrl(e.target.value)
+                  setServerStatus('')
+                }}
+                placeholder="http://1.2.3.4:9899"
+              />
+            </Field>
+          )}
+          <SaveRow status={serverStatus} onSave={saveServer} />
         </div>
       </Card>
 

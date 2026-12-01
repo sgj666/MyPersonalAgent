@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import apiClient from '../api/client'
 import { t, tf } from '../i18n'
 
@@ -14,17 +14,31 @@ interface LoginGateProps {
  * (handled by the backend), after which the app reloads its data.
  */
 const LoginGate: React.FC<LoginGateProps> = ({ onAuthenticated }) => {
+  const [username, setUsername] = useState('')
+  // A console with teacher accounts asks for a username as well; which login to
+  // use is the server's answer, not a setting here.
+  const [accountMode, setAccountMode] = useState(false)
   const [password, setPassword] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
 
+  useEffect(() => {
+    apiClient
+      .authCheck()
+      .then((res) => setAccountMode(!!res.account_mode))
+      .catch(() => {})
+  }, [])
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!password || submitting) return
+    if (accountMode && !username.trim()) return
     setSubmitting(true)
     setError('')
     try {
-      const res = await apiClient.authLogin(password)
+      const res = accountMode
+        ? await apiClient.authLoginAccount(username.trim(), password)
+        : await apiClient.authLogin(password)
       if (res.status === 'success') {
         onAuthenticated()
       } else if (res.reason === 'locked') {
@@ -47,9 +61,25 @@ const LoginGate: React.FC<LoginGateProps> = ({ onAuthenticated }) => {
           <h1 className="text-xl font-bold text-slate-800 dark:text-slate-100">{t('login_title')}</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400">{t('login_desc')}</p>
         </div>
+        {accountMode && (
+          <input
+            type="text"
+            autoFocus
+            value={username}
+            onChange={(e) => {
+              setUsername(e.target.value)
+              if (error) setError('')
+            }}
+            placeholder={t('login_username_placeholder')}
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            className="w-full px-4 py-2.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#1a1a1a] text-slate-800 dark:text-slate-100 text-sm outline-none focus:border-primary-500 transition-colors"
+          />
+        )}
         <input
           type="password"
-          autoFocus
+          autoFocus={!accountMode}
           value={password}
           onChange={(e) => {
             setPassword(e.target.value)
@@ -61,7 +91,7 @@ const LoginGate: React.FC<LoginGateProps> = ({ onAuthenticated }) => {
         {error && <p className="text-sm text-red-500">{error}</p>}
         <button
           type="submit"
-          disabled={submitting || !password}
+          disabled={submitting || !password || (accountMode && !username.trim())}
           className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-primary-500 hover:bg-primary-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-lg transition-colors text-sm font-medium cursor-pointer"
         >
           {submitting ? t('login_checking') : t('login_submit')}

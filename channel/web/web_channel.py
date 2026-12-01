@@ -11,7 +11,8 @@ URLS against this module's globals; see build_app at the bottom.
 import web
 
 from channel.web.api.account import (  # noqa: F401
-    AccountLoginHandler, AccountLogoutHandler, AccountMeHandler, AccountRegisterHandler,
+    AccountLoginHandler, AccountLogoutHandler, AccountMeHandler, AccountPasswordHandler,
+    AccountRegisterHandler,
 )
 from channel.web.api.agents import (  # noqa: F401
     AgentAvatarHandler, AgentCoreFileHandler, AgentsHandler,
@@ -31,6 +32,7 @@ from channel.web.api.chat import (  # noqa: F401
     CancelHandler, MessageHandler, PollHandler, StreamHandler,
 )
 from channel.web.api.config import ConfigHandler, ExternalApiHandler  # noqa: F401
+from channel.web.api.export import ExportPdfHandler  # noqa: F401
 from channel.web.api.files import (  # noqa: F401
     FileRevealHandler, FileServeHandler, PreviewHandler, UploadHandler, UploadsHandler,
     VoiceAsrHandler, VoiceTtsHandler,
@@ -138,6 +140,7 @@ URLS = (
     '/api/account/login', 'AccountLoginHandler',
     '/api/account/logout', 'AccountLogoutHandler',
     '/api/account/me', 'AccountMeHandler',
+    '/api/account/password', 'AccountPasswordHandler',
     '/auth/check', 'AuthCheckHandler',
     '/auth/logout', 'AuthLogoutHandler',
     '/message', 'MessageHandler',
@@ -145,6 +148,7 @@ URLS = (
     '/uploads/(.*)', 'UploadsHandler',
     '/api/file/reveal', 'FileRevealHandler',
     '/api/file', 'FileServeHandler',
+    '/api/export/pdf', 'ExportPdfHandler',
     '/preview/(.+)', 'PreviewHandler',
     '/api/workspace/tree', 'WorkspaceTreeHandler',
     '/api/workspace/search', 'WorkspaceSearchHandler',

@@ -4,6 +4,7 @@ import fs from 'fs'
 import os from 'os'
 import http from 'http'
 import { PythonBackend, BackendError } from './python-manager'
+import { getServerConfig, setServerConfig, ServerConfig } from './server-config'
 import { buildAppMenu } from './menu'
 import { createTray, destroyTray, getTray } from './tray'
 import { initUpdater, checkForUpdates, startDownload, quitAndInstall, setUpdateLanguage, setUpdateFeedQuery } from './updater'
@@ -139,13 +140,25 @@ function initDesktopLogging(): void {
 // earliest console output and any startup crash are already being persisted.
 initDesktopLogging()
 
+// Display name shown in the Dock, menu, tray and window title.
+const DEFAULT_APP_NAME = '青禾'
+// userData follows the app name, and earlier builds were named CowAgent. The
+// directory keeps that name so window state, server.json and the login session
+// survive the rename.
+const USER_DATA_DIRNAME = 'CowAgent'
+
 // Force the product name so the Dock/menu shows the app name even in dev mode,
 // where the default Electron binary would otherwise report "Electron". The name
-// can be overridden by the bundled app-config (appName); defaults to CowAgent.
-app.setName(loadAppConfig()?.appName || 'CowAgent')
+// can be overridden by the bundled app-config (appName).
+const configuredAppName = loadAppConfig()?.appName
+app.setName(configuredAppName || DEFAULT_APP_NAME)
   // The web layer may have overridden the name at runtime. Re-apply it here,
   // before app.getPath('userData') is read anywhere, since setName moves it.
-applyCachedAppName()
+const appliedCachedName = applyCachedAppName()
+// A configured or runtime name keeps the directory it already moved userData to.
+if (!configuredAppName && !appliedCachedName) {
+  app.setPath('userData', path.join(app.getPath('appData'), USER_DATA_DIRNAME))
+}
 
 // Windows shows notifications only when an AppUserModelID is set; without it
 // they are silently dropped. Harmless on macOS/Linux.
@@ -602,6 +615,16 @@ function sendBackendState() {
 }
 
 async function startBackend() {
+  // Remote mode: the workspace lives on a server, so there is nothing to spawn.
+  // The renderer reads the same config and talks to that URL directly; this
+  // event only exists so the window stops waiting on a local backend.
+  const server = getServerConfig()
+  if (server.mode === 'remote') {
+    console.log(`[backend] remote mode — ${server.url}`)
+    mainWindow?.webContents.send('backend-status', { status: 'ready', remoteUrl: server.url })
+    return
+  }
+
   const backendPath = getBackendPath()
   // isDev distinguishes a source checkout from an installed app. The backend
   // manager needs to know: an installed app must never fall back to looking
@@ -715,6 +738,22 @@ function setupIPC() {
   ipcMain.handle('restart-backend', async () => {
     await pythonBackend?.restart()
     return true
+  })
+
+  // Local vs remote backend. Changing it tears down whichever is running so the
+  // switch takes effect without a relaunch; the renderer reloads afterwards.
+  ipcMain.handle('get-server-config', () => getServerConfig())
+
+  ipcMain.handle('set-server-config', async (_event, next: Partial<ServerConfig>) => {
+    const saved = setServerConfig(next)
+    try {
+      pythonBackend?.stop()
+    } catch (e) {
+      console.warn('[backend] stop before switch failed:', e)
+    }
+    pythonBackend = null
+    await startBackend()
+    return saved
   })
 
   ipcMain.handle('select-directory', async () => {

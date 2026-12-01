@@ -403,10 +403,12 @@ function _artRenderAll() {
     }
     if (!artItems.length) {
         list.innerHTML = _artFiltered() ? _artNoMatchHTML() : _artEmptyHTML();
+        _artSyncBulkDelete();
         return;
     }
     list.innerHTML = '';
     _artAppendCards(artItems);
+    _artSyncBulkDelete();
     if (artSelected && artSelected.id != null) _artMarkSelected(artSelected.id);
 }
 
@@ -560,6 +562,9 @@ function _artCardHTML(item) {
         _artPinToolHTML(item),
         item.can_jump ? `<button class="art-tool" data-art-act="jump" data-tip-float data-tooltip="${escapeHtml(t('artifacts_jump'))}" data-tooltip-pos="bottom"><i class="fas fa-message"></i></button>` : '',
         item.exists ? `<button class="art-tool" data-art-act="download" data-tip-float data-tooltip="${escapeHtml(t('ws_download'))}" data-tooltip-pos="bottom"><i class="fas fa-download"></i></button>` : '',
+        // Removing from the index leaves the file alone, so it is available even
+        // for entries whose file is already gone — those are the ones that need it.
+        item.id != null ? `<button class="art-tool art-tool-remove" data-art-act="remove" data-tip-float data-tooltip="${escapeHtml(t('artifacts_delete'))}" data-tooltip-pos="bottom"><i class="fas fa-trash-can"></i></button>` : '',
     ].join('');
     return `<div class="art-card${item.exists ? '' : ' is-missing'}" data-art-id="${item.id}" tabindex="0">
         <div class="art-thumb art-kind-${escapeHtml(kind)}">
@@ -763,6 +768,8 @@ function _artRenderPreviewChrome(item) {
     document.getElementById('art-btn-reveal').classList.toggle('hidden', !item.exists || !wsCanReveal());
     document.getElementById('art-btn-download').classList.toggle('hidden', !item.exists);
     document.getElementById('art-btn-remove').classList.toggle('hidden', item.id == null);
+    document.getElementById('art-btn-pdf')
+        .classList.toggle('hidden', !(item.exists && /\.html?$/i.test(item.abs_path || '')));
 
     const parts = [];
     if (item.agent_id && _artMultiAgent()) {
@@ -843,6 +850,26 @@ function artDownloadSelected() {
     _artRunAction('download', artSelected);
 }
 
+/** The page's own print sheet, rendered by the server (Electron does this locally). */
+function artExportPdf() {
+    const item = artSelected;
+    if (!item || !item.exists || !item.abs_path) return;
+    if (!/\.html?$/i.test(item.abs_path)) return;
+    const btn = document.getElementById('art-btn-pdf');
+    btn?.classList.add('ws-btn-busy');
+    const url = `/api/export/pdf?path=${encodeURIComponent(item.abs_path)}`;
+    // A plain navigation keeps the browser's own download handling, so a big
+    // PDF never has to sit in memory as a blob.
+    const frame = document.createElement('iframe');
+    frame.style.display = 'none';
+    frame.src = url;
+    document.body.appendChild(frame);
+    setTimeout(() => {
+        frame.remove();
+        btn?.classList.remove('ws-btn-busy');
+    }, 15000);
+}
+
 function artRemoveSelected() {
     _artRunAction('remove', artSelected);
 }
@@ -860,7 +887,12 @@ function _artRunAction(action, item) {
     if (action === 'pin') {
         _artTogglePin(item);
     } else if (action === 'download') {
-        if (item.exists && item.raw_url) wsTriggerDownload(item.raw_url, item.file_name);
+        if (item.exists && item.raw_url) {
+            // Ask the server for an attachment: <a download> is not honoured for
+            // every MIME type, and a JSON/HTML artifact must not open instead.
+            const sep = item.raw_url.indexOf('?') === -1 ? '?' : '&';
+            wsTriggerDownload(item.raw_url + sep + 'download=1', item.file_name);
+        }
     } else if (action === 'jump') {
         if (item.can_jump) artJumpToSource(item);
     } else if (action === 'remove') {
@@ -1008,6 +1040,67 @@ function _artRemove(item) {
             _artToast(t('artifacts_removed'));
         })
         .catch(err => _artToast(err.message || t('artifacts_load_failed')));
+}
+
+/** Remove several entries at once, then repaint once. */
+function _artRemoveMany(items) {
+    const ids = items.filter(i => i.id != null).map(i => i.id);
+    if (!ids.length) return;
+    const num = ids.length;
+    const isAll = num === artItems.length;
+    showConfirmDialog({
+        title: t(isAll ? 'artifacts_delete_all_title' : 'artifacts_delete_title'),
+        message: t(isAll ? 'artifacts_delete_all_confirm' : 'artifacts_delete_many_confirm').replace('{n}', String(num)),
+        okText: t('artifacts_delete_ok'),
+        cancelText: t('channels_cancel'),
+        onConfirm: () => {
+            fetch('/api/artifacts/delete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ ids, agent_id: artScope === 'all' ? '' : artScope }),
+            })
+                .then(r => r.json())
+                .then(data => {
+                    if (data.status !== 'success') throw new Error(data.message || 'Request failed');
+                    const gone = new Set(ids.map(String));
+                    artItems = artItems.filter(i => !gone.has(String(i.id)));
+                    if (!artItems.length) {
+                        artSelected = null;
+                        artClosePreview();
+                        _artRenderAll();
+                    } else {
+                        document.querySelectorAll('#art-list .art-card').forEach(card => {
+                            if (gone.has(String(card.dataset.artId))) {
+                                const section = card.closest('.art-day');
+                                card.remove();
+                                if (section && !section.querySelector('.art-card')) section.remove();
+                            }
+                        });
+                        if (artSelected && gone.has(String(artSelected.id))) {
+                            artSelected = null;
+                            artClosePreview();
+                        }
+                    }
+                    _artToast(t('artifacts_deleted_many').replace('{n}', String(data.removed || num)));
+                })
+                .catch(err => _artToast(err.message || t('artifacts_load_failed')));
+        },
+    });
+}
+
+/** The bulk button only exists when there is something to clear. */
+function _artSyncBulkDelete() {
+    const btn = document.getElementById('art-delete-all');
+    if (!btn) return;
+    const has = artItems.some(i => i.id != null);
+    btn.classList.toggle('hidden', !has);
+    btn.dataset.tooltip = has
+        ? t('artifacts_delete_all').replace('{n}', String(artItems.length))
+        : '';
+}
+
+function artDeleteAllVisible() {
+    _artRemoveMany(artItems.slice());
 }
 
 function _artToast(text) {

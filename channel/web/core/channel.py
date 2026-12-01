@@ -1026,8 +1026,14 @@ class WebChannel(ChatChannel):
             session_id = json_data.get('session_id', f'session_{int(time.time())}')
             from bridge.bridge import Bridge
             agent_bridge = Bridge().get_agent_bridge()
+            # Account mode: the signed token names the tenant, so a request
+            # cannot pick which Agent answers. Without this the turn ran under
+            # the default Agent while the session list was scoped to the
+            # caller's — the session looked like it vanished the moment it was
+            # created. `_scoped_agent_id` returns the payload value in the
+            # legacy single-password mode, so nothing changes there.
             resolved_agent_id = agent_bridge.agent_router.resolve(
-                explicit_agent_id=json_data.get("agent_id"),
+                explicit_agent_id=_scoped_agent_id(json_data),
             )
             prompt = json_data.get('message', '')
             # Kept before any prefixing or attachment lines, so mention parsing
@@ -1482,9 +1488,11 @@ class WebChannel(ChatChannel):
             from bridge.bridge import Bridge
             from agent.routing import AgentUnavailableError
             agent_bridge = Bridge().get_agent_bridge()
+            # Same tenant rule as post_message: the signed token names the
+            # Agent, so the reply queue we read is the one the turn wrote to.
             try:
                 agent_id = agent_bridge.agent_router.resolve(
-                    explicit_agent_id=json_data.get("agent_id"),
+                    explicit_agent_id=_scoped_agent_id(json_data),
                 )
             except AgentUnavailableError:
                 # The session is pinned to an Agent that has since been deleted
@@ -1584,6 +1592,17 @@ class WebChannel(ChatChannel):
             name_width = max(len(name) for name, _ in channels)
             for idx, (name, label) in enumerate(channels, 1):
                 logger.info(f"[WebChannel]  {idx:>2}. {name:<{name_width}} - {label}")
+            # A damaged roster (team.json rewritten by a stale writer) would
+            # leave a teacher's Agent unreachable; users.json still knows it.
+            try:
+                from channel.web.api.account import reconcile_teachers
+
+                repaired = reconcile_teachers()
+                if repaired:
+                    logger.info(f"[WebChannel] roster reconciled: {repaired} Agent(s) re-added")
+            except Exception as e:
+                logger.warning(f"[WebChannel] roster reconcile failed: {e}")
+
             logger.info("[WebChannel] ✅ Web console is running")
             logger.info(f"[WebChannel] 🌐 Local access: {scheme}://localhost:{port}")
             if host in ("0.0.0.0", "::"):

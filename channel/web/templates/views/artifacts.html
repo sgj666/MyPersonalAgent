@@ -30,6 +30,11 @@
                                             </div>
                                             <div class="cfg-dropdown-menu"></div>
                                         </div>
+                                        <button id="art-delete-all" class="art-clear-btn hidden"
+                                                data-tip-float data-tooltip="全部删除"
+                                                onclick="artDeleteAllVisible()">
+                                            <i class="fas fa-trash-can"></i>
+                                        </button>
                                         <label class="art-search">
                                             <i class="fas fa-magnifying-glass"></i>
                                             <input id="art-search-input" type="text" spellcheck="false" autocomplete="off"
@@ -75,6 +80,12 @@
                                     <button id="art-btn-download" class="workspace-icon-btn" onclick="artDownloadSelected()"
                                             data-tip-key="ws_download" data-tip-float data-tooltip-pos="bottom">
                                         <i class="fas fa-download"></i>
+                                    </button>
+                                    <!-- Server-side print of the page's own @media print sheet,
+                                         which is how a browser gets what Electron's PDF export does. -->
+                                    <button id="art-btn-pdf" class="workspace-icon-btn hidden" onclick="artExportPdf()"
+                                            data-tip-key="artifacts_export_pdf" data-tip-float data-tooltip-pos="bottom">
+                                        <i class="fas fa-file-pdf"></i>
                                     </button>
                                     <button id="art-btn-remove" class="workspace-icon-btn" onclick="artRemoveSelected()"
                                             data-tip-key="artifacts_remove" data-tip-float data-tooltip-pos="bottom">

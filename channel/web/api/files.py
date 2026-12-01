@@ -289,7 +289,7 @@ class FileServeHandler:
     def GET(self):
         _require_auth()
         try:
-            params = web.input(path="")
+            params = web.input(path="", download="")
             file_path = params.path
             if not file_path or not os.path.isabs(file_path):
                 raise web.notfound()
@@ -306,7 +306,11 @@ class FileServeHandler:
             file_name = os.path.basename(file_path)
             from urllib.parse import quote
             web.header('Content-Type', content_type)
-            web.header('Content-Disposition', f"inline; filename*=UTF-8''{quote(file_name)}")
+            # `download=1` exists so a button can mean "save this file" without
+            # relying on the browser honouring <a download> for every MIME type.
+            # The same URL still serves inline, which is what the preview uses.
+            disposition = 'attachment' if str(params.download).lower() in ('1', 'true', 'yes') else 'inline'
+            web.header('Content-Disposition', f"{disposition}; filename*=UTF-8''{quote(file_name)}")
             # Workspace outputs can be regenerated at the same path, including
             # twice within an artifact URL's timestamp second. Revalidate the
             # current bytes instead of hiding an update behind an hour of cache.

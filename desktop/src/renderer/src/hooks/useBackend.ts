@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import type { BackendErrorCode } from '../types'
+import { tf } from '../i18n'
 
 // Preferred port — MUST match DESKTOP_BACKEND_PORT in main/python-manager.ts.
 // It is only the starting guess for probing: the main process may fall back to
@@ -32,6 +33,8 @@ const UNRECOVERABLE_CODES: ReadonlySet<string> = new Set<BackendErrorCode>([
 interface BackendState {
   status: 'connecting' | 'ready' | 'error'
   port: number
+  /** Set when the backend is a CowAgent server rather than the bundled one. */
+  remoteUrl?: string
   error?: string
   code?: BackendErrorCode
   path?: string
@@ -48,12 +51,12 @@ export function useBackend() {
   })
   const pollingRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  const probeBackend = useCallback(async (port: number): Promise<boolean> => {
+  const probeBase = useCallback(async (base: string): Promise<boolean> => {
     try {
       // Probe the unauthenticated health endpoint, NOT /config: once a
       // web_password is set, /config returns 401 and we'd wrongly treat the
       // (healthy) backend as unreachable, hanging on "connecting".
-      const res = await fetch(`http://127.0.0.1:${port}/api/health`, {
+      const res = await fetch(`${base}/api/health`, {
         signal: AbortSignal.timeout(3000),
       })
       return res.ok
@@ -61,6 +64,11 @@ export function useBackend() {
       return false
     }
   }, [])
+
+  const probeBackend = useCallback(
+    (port: number) => probeBase(`http://127.0.0.1:${port}`),
+    [probeBase],
+  )
 
   // True once the backend has answered at least once. After this we never flip
   // back to "error" from polling — a hidden/backgrounded window throttles JS
@@ -70,6 +78,8 @@ export function useBackend() {
   // Holds the latest resolved port so the visibility handler (registered once)
   // always probes the correct port without re-running the effect.
   const portRef = useRef(BACKEND_PORT)
+  // Remote base URL, so the visibility re-probe hits the right host.
+  const remoteRef = useRef<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -155,7 +165,47 @@ export function useBackend() {
       await poll()
     }
 
+    // A remote backend is not probed through the main process at all: the URL
+    // is config, and an unreachable server is a normal (reportable) state, not
+    // a reason to hang on a spinner. Retried on the same schedule as a local
+    // start so a server that is still booting is not called dead too early.
+    const startRemote = (url: string) => {
+      const generation = ++pollGeneration
+      activePort = null
+      portRef.current = 0
+      remoteRef.current = url
+      const startedAt = Date.now()
+      const deadline = startedAt + GIVE_UP_AFTER_MS
+      const poll = async () => {
+        if (cancelled || generation !== pollGeneration) return
+        if (await probeBase(url)) {
+          readyRef.current = true
+          setState({ status: 'ready', port: 0, remoteUrl: url })
+          return
+        }
+        if (cancelled || generation !== pollGeneration) return
+        if (Date.now() >= deadline) {
+          setState({
+            status: 'error',
+            port: 0,
+            remoteUrl: url,
+            error: tf('backend_remote_unreachable', { url }),
+          })
+          return
+        }
+        pollingRef.current = setTimeout(poll, 1000)
+      }
+      void poll()
+    }
+
     if (api) {
+      // Remote-first: the shell's saved mode wins over everything below.
+      const configured = api.getServerConfig?.().catch(() => null) ?? Promise.resolve(null)
+      void configured.then((server) => {
+        if (cancelled || !server || server.mode !== 'remote' || !server.url) return
+        startRemote(server.url)
+      })
+
       // Start on the preferred port immediately, without waiting for IPC:
       // probing is the self-sufficient path to "ready" and must never depend on
       // the round trip succeeding (otherwise the app can hang on "connecting").
@@ -173,10 +223,10 @@ export function useBackend() {
         })
 
       offStatus = api.onBackendStatus((data) => {
-        if (data.status === 'ready' && data.port) {
+        if (data.status === 'ready' && (data.port || data.remoteUrl)) {
           readyRef.current = true
-          portRef.current = data.port
-          setState({ status: 'ready', port: data.port })
+          portRef.current = data.port ?? 0
+          setState({ status: 'ready', port: data.port ?? 0, remoteUrl: data.remoteUrl })
           // Retire the poll loop so a later restart can start a fresh one.
           pollGeneration++
           activePort = null
@@ -222,7 +272,8 @@ export function useBackend() {
     // instead of waiting for the throttled timer to catch up.
     const onVisible = () => {
       if (cancelled || document.visibilityState !== 'visible') return
-      probeBackend(portRef.current).then((ready) => {
+      const remote = remoteRef.current
+      ;(remote ? probeBase(remote) : probeBackend(portRef.current)).then((ready) => {
         if (cancelled || !ready) return
         readyRef.current = true
         setState((prev) => ({ ...prev, status: 'ready' }))
@@ -238,7 +289,7 @@ export function useBackend() {
       offStatus?.()
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [probeBackend])
+  }, [probeBackend, probeBase])
 
   const restart = useCallback(async () => {
     setState((prev) => ({ ...prev, status: 'connecting', error: undefined, code: undefined, path: undefined, slow: false }))
@@ -247,7 +298,7 @@ export function useBackend() {
     }
   }, [])
 
-  const baseUrl = `http://127.0.0.1:${state.port}`
+  const baseUrl = state.remoteUrl ?? `http://127.0.0.1:${state.port}`
 
   return { ...state, baseUrl, restart }
 }

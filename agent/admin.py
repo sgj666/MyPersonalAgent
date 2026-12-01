@@ -134,6 +134,59 @@ class AgentAdminService:
                 data[key] = live[key]
         return team.resolve(data)
 
+    def _account_owner_of(self, agent_id: str, settings: Mapping) -> str:
+        """The username whose account owns this Agent, or "".
+
+        Read straight from the instance root: the account store is the authority
+        on who owns which workspace, and it is a plain file next to the roster.
+        """
+        try:
+            root = self._instance_root(settings)
+            raw = json.loads((root / "users.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return ""
+        for user in (raw.get("users") if isinstance(raw, dict) else None) or []:
+            if isinstance(user, dict) and str(user.get("agent_id") or "") == agent_id:
+                return str(user.get("username") or agent_id)
+        return ""
+
+    def _with_account_agents(self, settings: Mapping) -> Dict:
+        """``settings`` with every teacher account's Agent kept in the roster.
+
+        ``users.json`` is written only by the account layer, and an Agent that
+        owns an account must survive every roster write: a writer holding a
+        snapshot taken before that Agent existed would otherwise write the file
+        back without it, orphaning the account (and, on delete, its workspace).
+        Read straight from the instance root so this cannot recurse into the
+        registry it is protecting.
+        """
+        merged = dict(settings)
+        try:
+            root = self._instance_root(merged)
+            raw = json.loads((root / "users.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            return merged
+        users = raw.get("users") if isinstance(raw, dict) else None
+        if not isinstance(users, list):
+            return merged
+        agents = [dict(item) for item in (merged.get("agents") or []) if isinstance(item, dict)]
+        known = {str(item.get("id") or "") for item in agents}
+        for user in users:
+            if not isinstance(user, dict):
+                continue
+            agent_id = str(user.get("agent_id") or "")
+            if not agent_id or agent_id in known:
+                continue
+            agents.append({
+                "id": agent_id,
+                "name": str(user.get("name") or user.get("username") or agent_id),
+                "enabled": True,
+            })
+            known.add(agent_id)
+            logger.warning(f"[Roster] kept Agent '{agent_id}' that owns an account")
+        merged["agents"] = agents
+        return merged
+
     def _write(self, settings: Dict) -> None:
         """Persist the roster. ``config.json`` is not touched beyond retiring it.
 
@@ -171,6 +224,7 @@ class AgentAdminService:
                 raise AgentAdminError(f"refusing to write unowned config key: {key}")
         merged = dict(current)
         merged.update(updates)
+        merged = self._with_account_agents(merged)
         self._write(merged)
         return merged
 
@@ -598,6 +652,14 @@ class AgentAdminService:
             profile = registry.get(agent_id, require_enabled=False)
             if agent_id == registry.default_agent_id:
                 raise AgentAdminError("the default agent cannot be deleted")
+            owner = self._account_owner_of(agent_id, settings)
+            if owner:
+                # The account layer would re-create it on the next start (its
+                # workspace is where the teacher's data lives), so a silent
+                # "delete" would look like a no-op — say so instead.
+                raise AgentAdminError(
+                    f"该智能体属于教师账号「{owner}」，请先删除账号再删除智能体"
+                )
 
             profiles = [
                 item.to_dict()
@@ -631,7 +693,18 @@ class AgentAdminService:
             sanctioned = self._instance_root(settings) / "agents" / agent_id
             workspace = profile.workspace_path
             if workspace == sanctioned and workspace.is_dir():
-                shutil.rmtree(workspace, ignore_errors=True)
+                # Archive rather than erase: a mis-click on the Agents page used
+                # to destroy a teacher's whole workspace, and the files are the
+                # only copy of their lessons. The roster entry is gone either
+                # way, so the Agent is unreachable; this just keeps the data
+                # recoverable under a name that is obvious in `ls`.
+                stamp = time.strftime("%Y%m%d-%H%M%S")
+                archived = workspace.with_name(f"{workspace.name}.deleted-{stamp}")
+                try:
+                    workspace.rename(archived)
+                    logger.warning(f"[Agent] archived deleted workspace to {archived}")
+                except OSError as e:
+                    logger.error(f"[Agent] could not archive {workspace}: {e}")
 
             # Sweep the session-prefs store of anything still pointing at the
             # gone Agent: its own orphaned session overrides and its id lingering

@@ -371,7 +371,11 @@ class SessionsHandler:
             )
             from agent.memory.conversation_store import page_window
             page, page_size = page_window(params.page, params.page_size, 50)
-            if (params.scope or '').strip() == 'all':
+            # "all" spans every Agent, which in account mode would list another
+            # tenant's conversations. The token names the tenant, so it wins.
+            from channel.web.core._common import _session_agent_id
+
+            if (params.scope or '').strip() == 'all' and not _session_agent_id():
                 result = _list_sessions_across_agents(page, page_size)
                 return json.dumps({"status": "success", **result}, ensure_ascii=False)
 

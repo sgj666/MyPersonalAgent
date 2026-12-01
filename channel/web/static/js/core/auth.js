@@ -47,6 +47,8 @@ window.toggleLoginPassword = toggleLoginPassword;
 // field and a 注册 tab, because each account owns its own Agent workspace.
 // /auth/check reports which one this is, so one page serves both.
 let loginAccountMode = false;
+// False once the instance has accounts: registering then needs a signed-in caller.
+let loginRegistrationOpen = true;
 let loginTab = 'login';
 
 const LOGIN_STRINGS = {
@@ -141,7 +143,11 @@ function _loginSetTab(tab) {
     const loginBtn = document.getElementById('login-tab-login');
     const registerBtn = document.getElementById('login-tab-register');
     if (loginBtn) loginBtn.textContent = s.login;
-    if (registerBtn) registerBtn.textContent = s.register;
+    if (registerBtn) {
+        registerBtn.textContent = s.register;
+        registerBtn.classList.toggle('hidden', !loginRegistrationOpen);
+        if (!loginRegistrationOpen && loginTab === 'register') loginTab = 'login';
+    }
     paint(loginBtn, loginTab === 'login');
     paint(registerBtn, loginTab === 'register');
 
@@ -275,6 +281,7 @@ function showLoginScreen() {
     // asking again keeps this page self-contained, including on a 401.
     fetch('/auth/check').then(r => r.json()).then(data => {
         const mode = !!(data && data.account_mode);
+        loginRegistrationOpen = !(data && data.registration_open === false);
         if (mode !== loginAccountMode) {
             loginAccountMode = mode;
             if (!mode) loginTab = 'login';

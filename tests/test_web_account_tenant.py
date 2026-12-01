@@ -33,6 +33,7 @@ from channel.web.api.account import (
     AccountLoginHandler,
     AccountLogoutHandler,
     AccountMeHandler,
+    AccountPasswordHandler,
     AccountRegisterHandler,
     _hash_password,
     create_account_token,
@@ -92,6 +93,15 @@ class _FakeRegistry:
     def get(self, agent_id=None, require_enabled=True):
         workspace = self.instance if not agent_id else self.instance / "agents" / agent_id
         return SimpleNamespace(id=agent_id or "default", workspace=str(workspace))
+
+    def list(self, include_disabled=False):
+        """Whatever team.json currently holds, resolved to profiles."""
+        path = self.instance / "agents" / "team.json"
+        try:
+            roster = json.loads(path.read_text(encoding="utf-8"))["agents"]
+        except (OSError, ValueError, KeyError):
+            roster = [{"id": "default"}]
+        return [self.get(None if a["id"] == "default" else a["id"]) for a in roster]
 
 
 class _Client:
@@ -176,6 +186,7 @@ def _server(tmp_path_factory):
             "/api/account/login", AccountLoginHandler,
             "/api/account/logout", AccountLogoutHandler,
             "/api/account/me", AccountMeHandler,
+            "/api/account/password", AccountPasswordHandler,
             "/auth/login", AuthLoginHandler,
             "/auth/logout", AuthLogoutHandler,
             "/auth/check", AuthCheckHandler,
@@ -191,6 +202,12 @@ def _server(tmp_path_factory):
         server.shutdown()
         server.server_close()
         patches.undo()
+
+
+@pytest.fixture
+def per_user_agents(monkeypatch):
+    """Opt-in mode: one private Agent (and workspace) per account."""
+    monkeypatch.setenv("COW_ACCOUNT_AGENT_PER_USER", "1")
 
 
 @pytest.fixture
@@ -219,11 +236,22 @@ def console(_server):
     )
 
 
+# Bootstrap credentials per instance: registration is anonymous only for the
+# first account, so every later call has to arrive as that account.
+_ADMIN = {}
+
+
 def _register(base, username, password="pass-1234", name=None):
     payload = {"username": username, "password": password}
     if name is not None:
         payload["name"] = name
-    status, body = _Client(base).post("/api/account/register", payload)
+    client = _Client(base)
+    admin = _ADMIN.get(base)
+    if admin is not None:
+        client.post("/api/account/login", {"username": admin[0], "password": admin[1]})
+    status, body = client.post("/api/account/register", payload)
+    if admin is None and status == 200 and body.get("status") == "success":
+        _ADMIN[base] = (username, password)
     assert status == 200 and body.get("status") == "success", body
     return body
 
@@ -232,19 +260,24 @@ def _users(instance):
     return json.loads((instance / "users.json").read_text(encoding="utf-8"))
 
 
-def test_registration_creates_tenant_with_private_assets(console):
+def test_registration_binds_the_account_to_the_default_agent(console):
+    """One teacher's workbench: accounts share 青禾, so nothing forks."""
     user = console.register("teacher_a", name="王老师")["user"]
 
     assert user["username"] == "teacher_a"
     assert user["name"] == "王老师"
-    assert user["agent_id"].startswith("t_")
+    assert user["agent_id"] == "default"
     assert user["id"] and user["id"] != user["agent_id"]
+    # No per-account Agent was minted.
+    assert not (console.instance / "agents" / "t_probe").exists()
 
     store = _users(console.instance)
     assert store["version"] == 1
     assert len(store["users"]) == 1
     record = store["users"][0]
-    assert record["agent_id"] == user["agent_id"]
+    assert record["agent_id"] == "default"
+    # Password storage is unchanged by the sharing switch.
+    assert record["password_hash"] != "pass-1234"
     assert record["password_hash"] != "pass-1234"
     assert "pass-1234" not in json.dumps(store)
     # Portable on purpose: ``hashlib.scrypt`` is missing from OpenSSL builds
@@ -257,11 +290,12 @@ def test_registration_creates_tenant_with_private_assets(console):
     assert len(bytes.fromhex(record["salt"])) == 16
     assert record["created_at"].endswith("Z")
 
-    workspace = console.workspace(user["agent_id"])
+    # Shared mode: the account reads the instance's own knowledge/skills, so no
+    # per-Agent copies are made (that fork is what per_user_agents opts into).
+    assert not console.workspace("default").exists()
     for name in ("knowledge", "skills"):
-        private = workspace / name
-        assert private.is_dir(), f"{name}/ must exist or state_dir falls back to shared"
-        assert not private.is_symlink()
+        private = console.instance / name
+        assert not private.exists() or private.is_dir()
 
     assert (console.instance / "users.json").stat().st_mode & 0o777 == 0o600
     secret = console.instance / "system" / "web_secret"
@@ -269,11 +303,23 @@ def test_registration_creates_tenant_with_private_assets(console):
     assert secret.stat().st_mode & 0o777 == 0o600
 
 
+def test_anonymous_registration_is_refused_once_accounts_exist(console):
+    console.register("teacher_a")
+
+    status, body = console.client(console.base).post(
+        "/api/account/register", {"username": "gatecrasher", "password": "pass-1234"}
+    )
+    assert status == 401, body
+    assert [u["username"] for u in _users(console.instance)["users"]] == ["teacher_a"]
+
+
 def test_duplicate_username_is_rejected(console):
     console.register("teacher_a")
     before = _users(console.instance)["users"]
 
-    status, body = console.client(console.base).post(
+    admin = console.client(console.base)
+    admin.post("/api/account/login", {"username": "teacher_a", "password": "pass-1234"})
+    status, body = admin.post(
         "/api/account/register", {"username": "teacher_a", "password": "another-pass"}
     )
     assert status == 200
@@ -281,7 +327,7 @@ def test_duplicate_username_is_rejected(console):
     assert "token" not in body
 
     # Case only: two accounts that differ by case would be one name to a teacher.
-    status, body = console.client(console.base).post(
+    status, body = admin.post(
         "/api/account/register", {"username": "TEACHER_A", "password": "another-pass"}
     )
     assert body["reason"] == "username_taken"
@@ -379,7 +425,7 @@ def test_expired_token_is_rejected(console):
     assert status == 401
 
 
-def test_teacher_cannot_reach_another_agent(console):
+def test_teacher_cannot_reach_another_agent(console, per_user_agents):
     teacher_a = console.register("teacher_a", name="A")["user"]
     teacher_b = console.register("teacher_b", name="B")["user"]
     assert teacher_a["agent_id"] != teacher_b["agent_id"]
@@ -415,6 +461,53 @@ def test_teacher_cannot_reach_another_agent(console):
     status, body = client_b.get(f"/probe?agent_id={teacher_a['agent_id']}")
     assert body["agent_id"] == teacher_b["agent_id"]
     assert body["state_root"] == workspace_b
+
+
+def test_reconcile_readds_an_agent_missing_from_the_roster(console, per_user_agents):
+    """team.json can be rewritten by a writer holding a stale snapshot."""
+    user = console.register("teacher_a", name="A")["user"]
+    team = console.instance / "agents" / "team.json"
+    roster = json.loads(team.read_text(encoding="utf-8"))
+    roster["agents"] = [a for a in roster["agents"] if a["id"] != user["agent_id"]]
+    team.write_text(json.dumps(roster), encoding="utf-8")
+
+    from channel.web.api.account import reconcile_teachers
+
+    assert reconcile_teachers() == 1
+    assert user["agent_id"] in [a["id"] for a in json.loads(team.read_text(encoding="utf-8"))["agents"]]
+    # Healthy instance: nothing to do the second time.
+    assert reconcile_teachers() == 0
+
+
+def test_account_password_change(console):
+    console.register("teacher_a", password="pass-1234")
+    client = console.client(console.base)
+    client.post("/api/account/login", {"username": "teacher_a", "password": "pass-1234"})
+
+    # Wrong current password must not change anything.
+    status, body = client.post("/api/account/password",
+                               {"old_password": "nope", "new_password": "brand-new-pass"})
+    assert body["status"] == "error" and body["reason"] == "wrong_password"
+    status, body = console.client(console.base).post(
+        "/api/account/login", {"username": "teacher_a", "password": "pass-1234"})
+    assert body["status"] == "success"
+
+    status, body = client.post("/api/account/password",
+                               {"old_password": "pass-1234", "new_password": "brand-new-pass"})
+    assert status == 200 and body["status"] == "success"
+
+    # Old password is dead, new one works, and the session survived the change.
+    status, body = console.client(console.base).post(
+        "/api/account/login", {"username": "teacher_a", "password": "pass-1234"})
+    assert body["status"] == "error"
+    status, body = console.client(console.base).post(
+        "/api/account/login", {"username": "teacher_a", "password": "brand-new-pass"})
+    assert body["status"] == "success"
+
+    # Anonymous callers cannot reach it at all.
+    status, body = console.client(console.base).post(
+        "/api/account/password", {"old_password": "brand-new-pass", "new_password": "x-pass-123"})
+    assert status == 401
 
 
 def test_anonymous_request_after_a_session_gets_no_stale_tenant(console):

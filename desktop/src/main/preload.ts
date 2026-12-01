@@ -26,6 +26,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   getLanAddresses: () => ipcRenderer.invoke('get-lan-addresses') as Promise<string[]>,
   restartBackend: () => ipcRenderer.invoke('restart-backend'),
+  getServerConfig: () => ipcRenderer.invoke('get-server-config'),
+  setServerConfig: (config: { mode?: 'local' | 'remote'; url?: string }) =>
+    ipcRenderer.invoke('set-server-config', config),
   selectDirectory: () => ipcRenderer.invoke('select-directory'),
   selectFile: (filters?: Electron.FileFilter[]) => ipcRenderer.invoke('select-file', filters),
   openPath: (targetPath: string) => ipcRenderer.invoke('open-path', targetPath) as Promise<string>,

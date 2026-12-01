@@ -1,0 +1,24 @@
+version: '2.0'
+
+# 对外只走 127.0.0.1；访问靠 SSH 隧道（launchd 常驻）或备案后由 nginx 反代到 443。
+services:
+  cowagent:
+    image: cowagent:prod
+    container_name: cowagent
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9899:9899"
+    # 密钥不写在镜像里，也不写在 compose 里：config.json 挂在宿主上，权限 600
+    volumes:
+      # 可写：控制台改模型/密钥要把 config.json 写回去。镜像里仍然没有 key
+      # （.dockerignore 排除了它），所以密钥只存在于宿主这个 600 文件里。
+      - ./config.json:/app/config.json
+      - ./data:/home/agent/.cow
+      - ./workspace:/home/agent/cow
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
