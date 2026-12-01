@@ -458,7 +458,7 @@ const NavRail: React.FC<NavRailProps> = ({ onLangChange }) => {
 const BrandLogo: React.FC = () => (
   <img
     src={brandLogo}
-    alt="CowAgent"
+    alt="青禾"
     draggable={false}
     className="flex-shrink-0 w-7 h-7 object-contain"
   />

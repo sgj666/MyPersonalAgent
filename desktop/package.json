@@ -73,6 +73,12 @@
     "mac": {
       "category": "public.app-category.productivity",
       "icon": "resources/icon.icns",
+      "extraResources": [
+        {
+          "from": "resources/mac-lproj",
+          "to": "."
+        }
+      ],
       "hardenedRuntime": true,
       "gatekeeperAssess": false,
       "entitlements": "build/entitlements.mac.plist",
@@ -83,7 +89,8 @@
         "NSMicrophoneUsageDescription": "Used for voice input in chat: record a short clip and transcribe it via the configured speech recognition provider.",
         "NSCameraUsageDescription": "Used to capture a photo or short video clip to send as an attachment in chat.",
         "NSCalendarsFullAccessUsageDescription": "Used to let the agent read and create calendar events you ask it to manage.",
-        "NSRemindersUsageDescription": "Used to let the agent read and create reminders you ask it to manage."
+        "NSRemindersUsageDescription": "Used to let the agent read and create reminders you ask it to manage.",
+        "LSHasLocalizedDisplayName": true
       },
       "target": [
         "dmg",
@@ -107,7 +114,9 @@
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
+      "createStartMenuShortcut": true,
+      "shortcutName": "青禾",
+      "uninstallDisplayName": "青禾"
     },
     "publish": {
       "provider": "github",

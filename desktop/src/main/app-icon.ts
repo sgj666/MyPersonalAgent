@@ -187,15 +187,18 @@ function cacheMeta(meta: CachedMeta): void {
 // Apply a previously set app name. MUST be called before anything touches
 // app.getPath('userData') (i.e. before app.whenReady / window creation), because
 // app.setName changes where that path points: calling it later would strand the
-// data written under the previous name.
-export function applyCachedAppName(): void {
-  if (!runtimeIconTitleEnabled()) return
+// data written under the previous name. Returns whether a cached name was applied.
+export function applyCachedAppName(): boolean {
+  if (!runtimeIconTitleEnabled()) return false
   try {
     const meta = JSON.parse(fs.readFileSync(metaCachePath(), 'utf8')) as CachedMeta
     const trimmed = meta.title?.trim()
-    if (trimmed) app.setName(trimmed)
+    if (!trimmed) return false
+    app.setName(trimmed)
+    return true
   } catch {
     /* no cached title */
+    return false
   }
 }
 
