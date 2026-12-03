@@ -12,8 +12,13 @@
 // feed URL into the app.
 const FEED_PREFIX = 'desktop'
 
+// Deployment default for this fork; COW_COS_PUBLIC_BASE_URL overrides it.
+const DEFAULT_PUBLIC_BASE_URL =
+  'https://agent-1544885328.cos.ap-beijing.myqcloud.com'
+
 function publicBase() {
-  return (process.env.COW_COS_PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '')
+  const value = (process.env.COW_COS_PUBLIC_BASE_URL || '').trim()
+  return (value || DEFAULT_PUBLIC_BASE_URL).replace(/\/+$/, '')
 }
 
 function applyCosPublish(config) {
@@ -29,4 +34,4 @@ function applyCosPublish(config) {
   return config
 }
 
-module.exports = { applyCosPublish, publicBase, FEED_PREFIX }
+module.exports = { applyCosPublish, publicBase, FEED_PREFIX, DEFAULT_PUBLIC_BASE_URL }

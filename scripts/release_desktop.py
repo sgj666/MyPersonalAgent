@@ -14,9 +14,12 @@ per-arch macOS manifests, validates every sha512/size against the real files,
 uploads artifacts first and manifests last, then reads everything back
 anonymously to prove the feed is downloadable.
 
+The fork's bucket (agent-1544885328, ap-beijing) and its public origin are
+built-in defaults; COW_COS_BUCKET / COW_COS_REGION / COW_COS_PUBLIC_BASE_URL
+override them. Only the Tencent Cloud AK/SK are required.
+
 Usage (release from an existing electron-builder output):
 
-    COW_COS_BUCKET=... COW_COS_REGION=... COW_COS_PUBLIC_BASE_URL=... \
     TENCENTCLOUD_SECRET_ID=... TENCENTCLOUD_SECRET_KEY=... \
     python3 scripts/release_desktop.py --version 2.5.11 --expect win,mac
 
@@ -65,6 +68,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DESKTOP_DIR = REPO_ROOT / "desktop"
 DEFAULT_OUTPUT = DESKTOP_DIR / "release"
 BACKEND_DIR = DESKTOP_DIR / "build" / "dist" / "cowagent-backend"
+
+# Deployment defaults for this fork. Every value can still be overridden by the
+# environment (see load_cos_target); the defaults are here so a release only
+# needs the Tencent Cloud AK/SK.
+DEFAULT_COS_BUCKET = "agent-1544885328"
+DEFAULT_COS_REGION = "ap-beijing"
+DEFAULT_COS_PUBLIC_BASE_URL = "https://agent-1544885328.cos.ap-beijing.myqcloud.com"
 
 FEED_DIR_NAME = "desktop"
 CANONICAL_FEEDS = ("latest.yml", "latest-mac.yml", "latest-linux.yml")
@@ -434,27 +444,17 @@ def _read_env(*names: str) -> str:
 
 
 def load_cos_target() -> CosTarget:
-    bucket = _read_env("COW_COS_BUCKET")
-    region = _read_env("COW_COS_REGION")
-    public_base = _read_env("COW_COS_PUBLIC_BASE_URL")
-    missing = [
-        name
-        for name, value in (
-            ("COW_COS_BUCKET", bucket),
-            ("COW_COS_REGION", region),
-            ("COW_COS_PUBLIC_BASE_URL", public_base),
-        )
-        if not value
-    ]
-    if missing:
-        raise ReleaseError(
-            "missing COS configuration: " + ", ".join(missing) + ". "
-            "Set them in the environment (see docs/desktop-release-cos.md)."
-        )
+    """Resolve the COS destination: explicit environment, else fork defaults.
+
+    Precedence per value is COW_COS_* environment variable > DEFAULT_COS_*.
+    Only the Tencent Cloud credentials have no default.
+    """
     return CosTarget(
-        bucket=bucket,
-        region=region,
-        public_base=public_base,
+        bucket=_read_env("COW_COS_BUCKET") or DEFAULT_COS_BUCKET,
+        region=_read_env("COW_COS_REGION") or DEFAULT_COS_REGION,
+        public_base=(
+            _read_env("COW_COS_PUBLIC_BASE_URL") or DEFAULT_COS_PUBLIC_BASE_URL
+        ).rstrip("/"),
         prefix=_read_env("COW_COS_KEY_PREFIX") or FEED_DIR_NAME,
     )
 

@@ -5,35 +5,53 @@ COS 的公开读前缀里。仓库转私库不影响发版和自动更新。
 
 ## 布局
 
+本 fork 的默认部署：
+
 ```
-<COW_COS_PUBLIC_BASE_URL>/desktop/latest.yml        Windows 更新清单
-<COW_COS_PUBLIC_BASE_URL>/desktop/latest-mac.yml    macOS 更新清单（两架构合并）
-<COW_COS_PUBLIC_BASE_URL>/desktop/CowAgent-Setup-<ver>-x64.exe
-<COW_COS_PUBLIC_BASE_URL>/desktop/CowAgent-<ver>-arm64.{dmg,zip}
-<COW_COS_PUBLIC_BASE_URL>/desktop/*.blockmap
+桶：      agent-1544885328
+地域：    ap-beijing
+公网域名：https://agent-1544885328.cos.ap-beijing.myqcloud.com
+feed URL：https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/
 ```
 
-`desktop/package.json` 的 publish 是 `generic`，URL 由构建时的
-`COW_COS_PUBLIC_BASE_URL` 注入（`${env...}`）。electron-builder 只生成本地清单，
-上传由 `scripts/release_desktop.py` 做：它用标准库实现 COS 签名，不依赖 coscmd /
-腾讯云 CLI。
+对象布局：
+
+```
+https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/latest.yml        Windows 清单
+https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/latest-mac.yml    macOS 清单（两架构合并）
+https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/CowAgent-Setup-<ver>-x64.exe
+https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/CowAgent-<ver>-arm64.{dmg,zip}
+https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/*.blockmap
+```
+
+`desktop/package.json` 的 publish 是 `generic`，URL 为
+`${env.COW_COS_PUBLIC_BASE_URL}/desktop/`；`electron-builder.js` /
+`electron-builder.win.js` 在环境变量未设置时使用上面的默认域名，所以最终
+`publish.url` 与客户端实际请求的都是
+`https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/`。
+electron-builder 只生成本地清单，上传由 `scripts/release_desktop.py` 做：它用标准库
+实现 COS 签名，不依赖 coscmd / 腾讯云 CLI。
 
 客户端侧：`desktop/flavors/teacher-workbench/app-config.json` 的 `updateFeedUrl`
-也是 `${COW_COS_PUBLIC_BASE_URL}/desktop/`，由 `apply-flavor.mjs` 在打包时展开。
-变量没设会直接失败，避免把字面量 `${...}` 烤进安装包。
+也是 `${COW_COS_PUBLIC_BASE_URL}/desktop/`，由 `apply-flavor.mjs` 在打包时展开；
+环境变量优先，未设置则用默认域名。
 
 ## 需要配置的值
 
-仓库变量（Settings → Variables）：
+默认值已写进 `scripts/release_desktop.py`、`desktop/scripts/cos-publish-config.js`
+和 `desktop/scripts/apply-flavor.mjs`。优先级：`COW_COS_*` 环境变量 / 仓库变量
+> 内置默认值。
 
-| 变量 | 示例 | 说明 |
+| 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `COW_COS_BUCKET` | `teacher-workbench-1250000000` | 桶名，含 APPID 后缀 |
-| `COW_COS_REGION` | `ap-guangzhou` | 桶地域 |
-| `COW_COS_PUBLIC_BASE_URL` | `https://cdn.example.com` | 公开访问域名（COS 默认域名或 CDN），不要带末尾 `/` |
-| `COW_COS_KEY_PREFIX` | `desktop`（可选） | 对象前缀；默认就是 `desktop` |
+| `COW_COS_BUCKET` | `agent-1544885328` | 桶名，含 APPID 后缀 |
+| `COW_COS_REGION` | `ap-beijing` | 桶地域 |
+| `COW_COS_PUBLIC_BASE_URL` | `https://agent-1544885328.cos.ap-beijing.myqcloud.com` | 公开访问域名（COS 默认域名或 CDN），不带末尾 `/` |
+| `COW_COS_KEY_PREFIX` | `desktop` | 对象前缀 |
 
-仓库 Secrets：
+这三个仓库变量（Settings → Variables）可以不建；要换桶/换 CDN 时再设置覆盖。
+
+仓库 Secrets（**必须配置，目前只差这两个**）：
 
 | Secret | 说明 |
 | --- | --- |
@@ -60,7 +78,8 @@ gh workflow run release.yml -f version=2.5.11
 2. `publish-cos` 调 `publish-cos.yml`：下载本次 run 的全部产物 → 校验 `latest*.yml`
    里的文件名 / sha512 / size → 合并两架构的 `latest-mac.yml` → 先传安装包和
    blockmap、最后传清单 → 匿名回读清单逐字节比对、HEAD 校验产物大小。
-3. 任一 COS 变量/secret 缺失时 job 直接失败（不会绿着什么都不传）。
+3. 桶/地域/域名有内置默认值；`TENCENTCLOUD_SECRET_ID` / `TENCENTCLOUD_SECRET_KEY`
+   任一缺失时 job 直接失败（不会绿着什么都不传）。
 
 只重传已构建好的 run（构建成功但上传失败时）：
 
@@ -80,7 +99,7 @@ pyinstaller desktop/build/cowagent-backend.spec \
   --noconfirm --distpath desktop/build/dist --workpath desktop/build/build-work
 
 # 2) 打包 + 上传（arm64 + x64 都打；也可 --arch arm64 只打一个）
-export COW_COS_BUCKET=... COW_COS_REGION=... COW_COS_PUBLIC_BASE_URL=https://...
+# 桶/地域/域名用内置默认值；只有 AK/SK 必须提供
 export TENCENTCLOUD_SECRET_ID=... TENCENTCLOUD_SECRET_KEY=...
 python3 scripts/release_desktop.py \
   --version 2.5.11 --stamp-version --build mac --expect mac \
@@ -95,7 +114,8 @@ python3 scripts/release_desktop.py \
 需要 Windows 机器（electron-builder 不做可靠交叉编译）：
 
 ```powershell
-$env:COW_COS_PUBLIC_BASE_URL="https://..."
+$env:TENCENTCLOUD_SECRET_ID="..."
+$env:TENCENTCLOUD_SECRET_KEY="..."
 python scripts\release_desktop.py --version 2.5.11 --stamp-version --build win --expect win
 ```
 
@@ -136,7 +156,8 @@ COS 是静态对象：把上一版 `latest*.yml` 重新上传到 `desktop/` 即�
 
 ## 已知待办
 
-- 本机调查没有找到可用的 `COS_BUCKET` / `COS_REGION` / 域名 / SecretId / SecretKey，
-  也没有 coscmd、cos-python-sdk 或腾讯云 CLI；因此**尚未做真机上传验证**。
-  第一次真实发版前需要 owner 提供上述值并跑一次 `publish-cos.yml`。
+- 桶名 / 地域 / 公网域名已确定并作为默认值落库；本机**没有 SecretId / SecretKey**，
+  也没有 coscmd、cos-python-sdk 或腾讯云 CLI，因此**尚未做真机上传验证**。
+  配好上面两个 Secret 后跑一次 `publish-cos.yml`（或本地带 AK/SK 跑
+  `scripts/release_desktop.py`）即可完成首次验证。
 - `publish-existing.yml`（GitHub Release 旧路径）暂未删除，等仓库转私库后由 owner 决定。

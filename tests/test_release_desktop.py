@@ -8,6 +8,7 @@ guards with small synthetic artifacts -- no COS credentials, no real build.
 import base64
 import hashlib
 import importlib.util
+import os
 import sys
 from pathlib import Path
 
@@ -133,6 +134,46 @@ def test_desktop_publish_config_points_at_cos():
     )
     feeds = flavor["updateFeedUrl"]
     assert feeds == ["${COW_COS_PUBLIC_BASE_URL}/desktop/"], feeds
+
+
+def test_cos_target_uses_fork_defaults(monkeypatch):
+    for name in (
+        "COW_COS_BUCKET",
+        "COW_COS_REGION",
+        "COW_COS_PUBLIC_BASE_URL",
+        "COW_COS_KEY_PREFIX",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+    target = release_desktop.load_cos_target()
+
+    assert target.bucket == "agent-1544885328"
+    assert target.region == "ap-beijing"
+    assert target.host == "agent-1544885328.cos.ap-beijing.myqcloud.com"
+    assert target.public_url("latest.yml") == (
+        "https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/latest.yml"
+    )
+    assert os.environ.get("COW_COS_BUCKET") is None  # default, not env mutation
+
+    # The JS build path must bake the same origin into app-update.yml.
+    for relative in ("scripts/cos-publish-config.js", "scripts/apply-flavor.mjs"):
+        js = (REPO_ROOT / "desktop" / relative).read_text()
+        assert "https://agent-1544885328.cos.ap-beijing.myqcloud.com" in js
+
+
+def test_cos_target_env_overrides_defaults(monkeypatch):
+    monkeypatch.setenv("COW_COS_BUCKET", "other-1250000000")
+    monkeypatch.setenv("COW_COS_REGION", "ap-guangzhou")
+    monkeypatch.setenv(
+        "COW_COS_PUBLIC_BASE_URL", "https://cdn.example.com/"
+    )
+
+    target = release_desktop.load_cos_target()
+
+    assert target.host == "other-1250000000.cos.ap-guangzhou.myqcloud.com"
+    assert target.public_url("latest-mac.yml") == (
+        "https://cdn.example.com/desktop/latest-mac.yml"
+    )
 
 
 def test_cos_target_builds_encoded_key_and_public_url():

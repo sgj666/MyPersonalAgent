@@ -43,18 +43,23 @@ function clear() {
   console.log('[flavor] cleared resources/app-config.json and resources/themes')
 }
 
+// Deployment defaults for this fork; environment variables override them.
+const ENV_DEFAULTS = {
+  COW_COS_PUBLIC_BASE_URL: 'https://agent-1544885328.cos.ap-beijing.myqcloud.com',
+}
+
 // A flavor may reference deployment-specific values (e.g. the COS update feed
-// origin) as ${ENV_NAME}. They are expanded here, at stage time, so no bucket
-// domain or credential-shaped value has to be committed. An unset variable is a
-// hard error: staging a literal ${...} would bake a dead feed into the app.
+// origin) as ${ENV_NAME}. They are expanded here, at stage time. Explicit
+// environment wins; otherwise the fork default above is used. Anything else is
+// a hard error: staging a literal ${...} would bake a dead feed into the app.
 function expandEnv(text, src) {
   return text.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (match, name) => {
-    const value = process.env[name]
+    const value = process.env[name] || ENV_DEFAULTS[name]
     if (value === undefined || value === '') {
       console.error(`[flavor] ${src} references ${match} but ${name} is not set`)
       process.exit(1)
     }
-    return value
+    return value.replace(/\/+$/, '')
   })
 }
 

@@ -10,8 +10,9 @@ name: Release Desktop
 # System Settings -> Privacy & Security -> Open Anyway on first launch; see
 # docs/desktop-release-cos.md.
 #
-# The publish job refuses to run without every COS variable/secret, so a
-# missing credential fails the run instead of reporting a green no-op.
+# The publish job refuses to run without the Tencent Cloud AK/SK, so a missing
+# credential fails the run instead of reporting a green no-op. Bucket, region
+# and public origin default to this fork's deployment.
 #
 # Manual only: run via workflow_dispatch. Tag pushes do NOT trigger a build, so
 # cutting a release tag never rebuilds installers or overwrites COS.

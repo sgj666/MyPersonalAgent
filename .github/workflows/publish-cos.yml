@@ -10,8 +10,10 @@ name: Publish Desktop to COS
 #     rebuilding (e.g. when only the upload failed).
 #
 # Unlike a GitHub Release, COS is a static public-read feed, so the repository
-# can be private. Every COS variable/secret below is required: a missing one
-# fails the job instead of reporting a green no-op.
+# can be private. Bucket, region and public origin default to this fork's
+# deployment in scripts/release_desktop.py; the Tencent Cloud AK/SK are the only
+# required secrets and a missing one fails the job instead of reporting a
+# green no-op.
 
 on:
   workflow_dispatch:
@@ -50,24 +52,22 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Require COS configuration
+      - name: Require COS credentials
         env:
-          COW_COS_BUCKET: ${{ vars.COW_COS_BUCKET }}
-          COW_COS_REGION: ${{ vars.COW_COS_REGION }}
-          COW_COS_PUBLIC_BASE_URL: ${{ vars.COW_COS_PUBLIC_BASE_URL }}
           TENCENTCLOUD_SECRET_ID: ${{ secrets.TENCENTCLOUD_SECRET_ID }}
           TENCENTCLOUD_SECRET_KEY: ${{ secrets.TENCENTCLOUD_SECRET_KEY }}
         run: |
           set -euo pipefail
           missing=""
-          for name in COW_COS_BUCKET COW_COS_REGION COW_COS_PUBLIC_BASE_URL \
-                      TENCENTCLOUD_SECRET_ID TENCENTCLOUD_SECRET_KEY; do
+          for name in TENCENTCLOUD_SECRET_ID TENCENTCLOUD_SECRET_KEY; do
             [ -n "${!name:-}" ] || missing="$missing $name"
           done
           if [ -n "$missing" ]; then
             echo "::error::COS publish requested but missing:$missing"
             exit 1
           fi
+          # Bucket, region and public origin fall back to the fork defaults in
+          # scripts/release_desktop.py; repo variables override them.
 
       - name: Install manifest parser
         run: python -m pip install --quiet 'PyYAML>=6.0'
