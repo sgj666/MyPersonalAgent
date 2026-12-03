@@ -15,7 +15,9 @@ import { ClassPicker, filesUnder, knowledgeFiles, UnitPicker, unitChoices } from
 import { Skeleton, StartHint } from '../../components/teaching/states'
 import { DEMO_CARD } from '../../components/teaching/demoData'
 import { revealInFolder, saveCardImage, saveCardPdf } from '../../lib/exportImage'
+import { suggestedExportName } from '../../lib/remoteExport'
 import { errorText, todayISO } from '../../lib/teaching'
+import { useRemoteBackend } from '../../lib/useRemoteBackend'
 import {
   CARD_MAX_ITEMS_PER_SECTION,
   CARD_TIERS,
@@ -71,6 +73,7 @@ function cardFrom(base: CardDraft, tiers: Tiers): CardDraft {
 const CardTool: React.FC = () => {
   const source = useTeachingSource()
   const skill = useSkillRun(sessionOf('card'))
+  const remote = useRemoteBackend()
 
   const [classIds, setClassIds] = useState<string[]>([])
   const [kind, setKind] = useState(CARD_KINDS[0])
@@ -263,6 +266,20 @@ const CardTool: React.FC = () => {
 
   const saveImage = async (): Promise<string> => {
     const htmlPath = await htmlFile(false)
+    if (remote) {
+      const res = await window.electronAPI?.exportRemoteHtml?.({
+        url: apiClient.getDownloadFileUrl(htmlPath),
+        fileName: suggestedExportName(htmlPath, 'png'),
+        format: 'png',
+        width: CARD_W,
+        height: CARD_H,
+      })
+      if (!res) throw new Error(t('twt_export_unsupported'))
+      if (res.canceled) return ''
+      if (!res.ok || !res.path) throw new Error(res.error || t('twt_render_no_file'))
+      setLastPng(res.path)
+      return res.path
+    }
     const res = await saveCardImage(htmlPath, { width: CARD_W, height: CARD_H })
     if (!res.ok) throw new Error(res.error)
     setLastPng(res.path)
@@ -281,15 +298,35 @@ const CardTool: React.FC = () => {
     }
   }
 
-  const doSaveImage = run('png', async () => `${t('twt_saved_to')} ${await saveImage()}`)
+  const doSaveImage = run('png', async () => {
+    const path = await saveImage()
+    return path ? `${t('twt_saved_to')} ${path}` : ''
+  })
   const doCopy = run('copy', async () => {
     const path = lastPng || (await saveImage())
-    const ok = await copyImage(apiClient.getServeFileUrl(path))
+    if (!path) return ''
+    // The PNG is on this computer in both modes; the local backend can serve a
+    // local path, a remote one can't, so server mode copies the file directly.
+    const ok = remote
+      ? Boolean(await window.electronAPI?.copyImageFromPath?.(path))
+      : await copyImage(apiClient.getServeFileUrl(path))
     if (!ok) throw new Error(t('twt_copy_failed'))
     return t('twt_copied')
   })
   const doPrint = run('pdf', async () => {
-    const res = await saveCardPdf(await htmlFile(true))
+    const htmlPath = await htmlFile(true)
+    if (remote) {
+      const res = await window.electronAPI?.exportRemoteHtml?.({
+        url: apiClient.getDownloadFileUrl(htmlPath),
+        fileName: suggestedExportName(htmlPath, 'pdf'),
+        format: 'pdf',
+      })
+      if (!res) throw new Error(t('twt_export_unsupported'))
+      if (res.canceled) return ''
+      if (!res.ok || !res.path) throw new Error(res.error || t('twt_render_no_file'))
+      return `${t('twt_saved_to')} ${res.path}`
+    }
+    const res = await saveCardPdf(htmlPath)
     if (!res.ok) throw new Error(res.error)
     return `${t('twt_saved_to')} ${res.path}`
   })

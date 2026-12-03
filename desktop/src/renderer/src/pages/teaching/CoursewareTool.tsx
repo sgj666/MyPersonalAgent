@@ -17,6 +17,7 @@ import {
   Wand2,
 } from 'lucide-react'
 import { t, tf } from '../../i18n'
+import apiClient from '../../api/client'
 import type { TeachingRecentItem } from '../../api/client'
 import EmbeddedChat from '../../components/EmbeddedChat'
 import CardPreview from '../../components/teaching/CardPreview'
@@ -25,7 +26,9 @@ import { bookChoices, filesUnder, knowledgeFiles, SelectOrType, TEXTBOOKS, UNIT_
 import { Skeleton } from '../../components/teaching/states'
 import { DEMO_DECK } from '../../components/teaching/demoData'
 import { openImage, revealInFolder, saveCardImage } from '../../lib/exportImage'
+import { saveRenderedFile, suggestedExportName } from '../../lib/remoteExport'
 import { errorText, shortDate } from '../../lib/teaching'
+import { useRemoteBackend } from '../../lib/useRemoteBackend'
 import {
   DECK_LAYOUTS,
   DECK_THEMES,
@@ -67,6 +70,7 @@ const BULLET_LAYOUTS: DeckLayout[] = ['agenda', 'objectives', 'bullets', 'summar
 
 const CoursewareTool: React.FC = () => {
   const source = useTeachingSource()
+  const remote = useRemoteBackend()
   const [params] = useSearchParams()
   const sessionId = sessionOf('courseware')
   const skill = useSkillRun(sessionId)
@@ -258,6 +262,22 @@ const CoursewareTool: React.FC = () => {
       const result = await source.render({ kind: 'deck', draft: deck, formats: ['pptx'] })
       const file = result.files.find((f) => f.format === 'pptx')
       if (!file) throw new Error(t('twt_render_no_file'))
+      if (remote) {
+        // The pptx is on the server; save it here before naming a path.
+        const saved = await saveRenderedFile(
+          file.path,
+          true,
+          (p) => apiClient.getDownloadFileUrl(p),
+          window.electronAPI?.saveFileFromUrl
+        )
+        if (!saved) {
+          setStatus({ text: '' })
+          return
+        }
+        setLastFile(saved)
+        setStatus({ text: `${t('twt_exported')} ${saved}`, tone: result.warnings.length ? 'warn' : 'ok' })
+        return
+      }
       setLastFile(file.path)
       setStatus({ text: `${t('twt_exported')} ${file.rel}`, tone: result.warnings.length ? 'warn' : 'ok' })
     } catch (err) {
@@ -272,6 +292,28 @@ const CoursewareTool: React.FC = () => {
     setBusy('png')
     try {
       const htmlPath = preview.path
+      if (remote) {
+        setStatus({ text: tf('twt_png_progress', { n: 1, total: deck.slides.length }) })
+        const res = await window.electronAPI?.exportRemoteHtml?.({
+          url: apiClient.getDownloadFileUrl(htmlPath),
+          fileName: suggestedExportName(htmlPath, 'png'),
+          format: 'pngs',
+          width: SLIDE_W,
+          height: SLIDE_H,
+          count: deck.slides.length,
+          selectorTemplate: 'section.slide[data-slide="{n}"]',
+        })
+        if (!res) throw new Error(t('twt_export_unsupported'))
+        if (res.canceled) {
+          setStatus({ text: '' })
+          return
+        }
+        if (!res.ok || !res.paths?.length) throw new Error(res.error || t('twt_render_no_file'))
+        const dir = res.path || res.paths[0].replace(/[\\/][^\\/]+$/, '')
+        setLastFile(res.paths[0])
+        setStatus({ text: tf('twt_png_done_path', { n: res.paths.length, path: dir }), tone: 'ok' })
+        return
+      }
       for (let n = 1; n <= deck.slides.length; n++) {
         setStatus({ text: tf('twt_png_progress', { n, total: deck.slides.length }) })
         const res = await saveCardImage(htmlPath, {
@@ -293,6 +335,12 @@ const CoursewareTool: React.FC = () => {
 
   const present = async () => {
     if (!preview?.path) return
+    // Server mode: the deck HTML is served by the backend; the browser opens
+    // that URL instead of a path the file manager can't see.
+    if (remote) {
+      window.open(apiClient.getServeFileUrl(preview.path), '_blank', 'noopener')
+      return
+    }
     const err = await openImage(preview.path)
     if (err) setStatus({ text: err, tone: 'error' })
   }

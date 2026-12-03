@@ -6,13 +6,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { CheckSquare, ExternalLink, FileDown, History, Languages, Printer, Square, Sparkles, Volume2 } from 'lucide-react'
 import { t, tf } from '../../i18n'
+import apiClient from '../../api/client'
 import type { TeachingRecentItem } from '../../api/client'
 import DeliverBar, { type DeliverStatus } from '../../components/teaching/DeliverBar'
 import { bookChoices, knowledgeFiles, filesUnder, SelectOrType, TEXTBOOKS, UNIT_CHOICES } from '../../components/teaching/MaterialPicker'
 import { Skeleton, StartHint } from '../../components/teaching/states'
 import { DEMO_DICTATION } from '../../components/teaching/demoData'
 import { openImage, saveCardPdf, revealInFolder } from '../../lib/exportImage'
+import { saveRenderedFile, suggestedExportName } from '../../lib/remoteExport'
 import { errorText, todayISO } from '../../lib/teaching'
+import { useRemoteBackend } from '../../lib/useRemoteBackend'
 import {
   DICTATION_KINDS,
   extractJson,
@@ -57,6 +60,7 @@ const POS_CHOICES = ['n.', 'v.', 'vt.', 'vi.', 'adj.', 'adv.', 'prep.', 'pron.',
 const DictationTool: React.FC = () => {
   const source = useTeachingSource()
   const skill = useSkillRun(sessionOf('dictation'))
+  const remote = useRemoteBackend()
 
   const [book, setBook] = useState('')
   const [unit, setUnit] = useState('')
@@ -360,15 +364,46 @@ const DictationTool: React.FC = () => {
     }
   }
 
-  const doSaveHtml = run('html', async () => `${t('twt_saved_to')} ${await htmlFile()}`)
+  const doSaveHtml = run('html', async () => {
+    const path = await htmlFile()
+    const saved = await saveRenderedFile(
+      path,
+      remote,
+      (p) => apiClient.getDownloadFileUrl(p),
+      window.electronAPI?.saveFileFromUrl
+    )
+    if (!saved) return ''
+    setLastHtml(saved)
+    return `${t('twt_saved_to')} ${saved}`
+  })
   const doOpen = run('open', async () => {
     const path = await htmlFile()
+    // Server mode: the HTML is served by that backend; opening a local file
+    // manager path here would fail. window.open is routed to the real browser.
+    if (remote) {
+      window.open(apiClient.getServeFileUrl(path), '_blank', 'noopener')
+      return t('twt_dict_opened')
+    }
     const message = await openImage(path)
     if (message) throw new Error(message)
     return t('twt_dict_opened')
   })
   const doPdf = run('pdf', async () => {
-    const res = await saveCardPdf(await htmlFile())
+    const path = await htmlFile()
+    if (remote) {
+      // The PDF is printed here from the server's HTML, so it goes through a
+      // save dialog on this computer instead of naming the server's folder.
+      const res = await window.electronAPI?.exportRemoteHtml?.({
+        url: apiClient.getDownloadFileUrl(path),
+        fileName: suggestedExportName(path, 'pdf'),
+        format: 'pdf',
+      })
+      if (!res) throw new Error(t('twt_export_unsupported'))
+      if (res.canceled) return ''
+      if (!res.ok || !res.path) throw new Error(res.error || t('twt_render_no_file'))
+      return `${t('twt_saved_to')} ${res.path}`
+    }
+    const res = await saveCardPdf(path)
     if (!res.ok) throw new Error(res.error)
     return `${t('twt_saved_to')} ${res.path}`
   })
@@ -501,7 +536,7 @@ const DictationTool: React.FC = () => {
           status={shownStatus}
           actions={actions}
           extra={
-            lastHtml ? (
+            lastHtml && !remote ? (
               <button type="button" className="twb-link" onClick={() => void revealInFolder(lastHtml)}>
                 {t('twt_reveal')}
               </button>

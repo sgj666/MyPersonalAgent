@@ -730,6 +730,11 @@ class ApiClient {
     return this.withToken(`${this.baseUrl}/api/file?path=${encodeURIComponent(absPath)}`)
   }
 
+  /** Same file endpoint, marked as a download so the shell can save raw bytes. */
+  getDownloadFileUrl(absPath: string): string {
+    return this.withToken(`${this.baseUrl}/api/file?path=${encodeURIComponent(absPath)}&download=1`)
+  }
+
   // ---------------------------------------------------------
   // Workspace browsing / preview
   // ---------------------------------------------------------

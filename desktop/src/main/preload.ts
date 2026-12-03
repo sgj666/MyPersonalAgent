@@ -33,6 +33,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // Save a URL the console can reach onto this computer (video download).
   saveFileFromUrl: (payload: { url: string; fileName?: string }) =>
     ipcRenderer.invoke('save-file-from-url', payload),
+  // Print/capture a server-rendered HTML on this computer, with a save dialog.
+  exportRemoteHtml: (payload: unknown) => ipcRenderer.invoke('export-remote-html', payload),
+  copyImageFromPath: (targetPath: string) => ipcRenderer.invoke('copy-image-from-path', targetPath),
   onSaveProgress: (callback: (data: { written: number; total: number }) => void) => {
     const handler = (_event: unknown, data: { written: number; total: number }) => callback(data)
     ipcRenderer.on('save-progress', handler)

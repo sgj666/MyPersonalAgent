@@ -449,6 +449,131 @@ async function saveFileFromUrl(
   }
 }
 
+interface RemoteExportPayload {
+  url: string
+  fileName?: string
+  format?: 'pdf' | 'png' | 'pngs'
+  width?: number
+  height?: number
+  selector?: string
+  selectorTemplate?: string
+  count?: number
+}
+
+interface RemoteExportResult {
+  ok: boolean
+  path?: string
+  paths?: string[]
+  canceled?: boolean
+  error?: string
+}
+
+/** A teacher-facing base name for the save dialog, without separators. */
+function remoteExportName(name: string | undefined, extension: string): string {
+  const raw = name || `导出.${extension}`
+  const base = raw.split(/[\\/]/).pop() || `导出.${extension}`
+  const stem = base.replace(/\.[^.]+$/, '') || '导出'
+  return `${stem}.${extension}`
+}
+
+function ensureExtension(target: string, extension: string): string {
+  return target.toLowerCase().endsWith(`.${extension}`) ? target : `${target}.${extension}`
+}
+
+/** A server-rendered HTML downloaded to a scratch file, for local printing. */
+async function downloadToTemp(srcURL: string): Promise<{ dir: string; file: string }> {
+  if (!/^https?:/i.test(srcURL)) throw new Error('invalid URL')
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'cow-export-'))
+  const file = path.join(dir, 'render.html')
+  try {
+    const res = await net.fetch(srcURL, { signal: AbortSignal.timeout(10 * 60_000) })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    await fs.promises.writeFile(file, Buffer.from(await res.arrayBuffer()))
+    return { dir, file }
+  } catch (err) {
+    await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {})
+    throw err
+  }
+}
+
+/**
+ * Print or capture a server-rendered HTML on this computer.
+ *
+ * In server mode the HTML (and any images it embeds) lives on the server, so
+ * exportPdf/exportImage can't read its path. Fetch the bytes to a scratch file
+ * first, then run the same local exporter and write the result to a path the
+ * teacher picks. The scratch directory is always removed.
+ */
+async function exportRemoteHtml(payload: RemoteExportPayload): Promise<RemoteExportResult> {
+  const format = payload?.format
+  if (!payload?.url || (format !== 'pdf' && format !== 'png' && format !== 'pngs')) {
+    return { ok: false, error: 'invalid export request' }
+  }
+  let temp: { dir: string; file: string } | undefined
+  try {
+    temp = await downloadToTemp(payload.url)
+    const saveOptions = (extension: string) => ({
+      defaultPath: path.join(app.getPath('downloads'), remoteExportName(payload.fileName, extension)),
+      filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+    })
+
+    if (format === 'pdf') {
+      const picked = mainWindow
+        ? await dialog.showSaveDialog(mainWindow, saveOptions('pdf'))
+        : await dialog.showSaveDialog(saveOptions('pdf'))
+      if (picked.canceled || !picked.filePath) return { ok: false, canceled: true }
+      const result = await exportPdf({ htmlPath: temp.file, outPath: ensureExtension(picked.filePath, 'pdf') })
+      return result.ok ? { ok: true, path: result.path } : { ok: false, error: result.error }
+    }
+
+    if (format === 'png') {
+      const picked = mainWindow
+        ? await dialog.showSaveDialog(mainWindow, saveOptions('png'))
+        : await dialog.showSaveDialog(saveOptions('png'))
+      if (picked.canceled || !picked.filePath) return { ok: false, canceled: true }
+      const result = await exportImage({
+        htmlPath: temp.file,
+        outPath: ensureExtension(picked.filePath, 'png'),
+        width: Number(payload.width) || 1080,
+        height: Number(payload.height) || 1440,
+        selector: payload.selector,
+      })
+      return result.ok ? { ok: true, path: result.path } : { ok: false, error: result.error }
+    }
+
+    // One directory, then every slide as its own PNG — a per-slide dialog
+    // would ask a 12-page deck for 12 answers.
+    const count = Math.floor(Number(payload.count) || 0)
+    if (count < 1) return { ok: false, error: 'count must be positive' }
+    const selected = mainWindow
+      ? await dialog.showOpenDialog(mainWindow, { properties: ['openDirectory'] })
+      : await dialog.showOpenDialog({ properties: ['openDirectory'] })
+    if (selected.canceled || !selected.filePaths[0]) return { ok: false, canceled: true }
+    const dir = selected.filePaths[0]
+    const stem = remoteExportName(payload.fileName, 'png').replace(/\.[^.]+$/, '')
+    const paths: string[] = []
+    for (let n = 1; n <= count; n++) {
+      const selector = String(payload.selectorTemplate || '').replace(/\{n\}/g, String(n))
+      const outPath = path.join(dir, `${stem}-${String(n).padStart(2, '0')}.png`)
+      const result = await exportImage({
+        htmlPath: temp.file,
+        outPath,
+        width: Number(payload.width) || 1080,
+        height: Number(payload.height) || 720,
+        selector: selector || undefined,
+      })
+      if (!result.ok) return { ok: false, error: result.error, path: dir, paths }
+      paths.push(result.path)
+    }
+    return { ok: true, path: dir, paths }
+  } catch (err) {
+    console.error('[Electron] Remote export failed:', err)
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  } finally {
+    if (temp) await fs.promises.rm(temp.dir, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
 async function saveImageFromUrl(srcURL: string): Promise<void> {
   try {
     const buf = await fetchImageBuffer(srcURL)
@@ -817,6 +942,19 @@ function setupIPC() {
 
   ipcMain.handle('save-file-from-url', (event, payload: { url: string; fileName?: string }) =>
     saveFileFromUrl(event, payload?.url || '', payload?.fileName || 'download'))
+
+  ipcMain.handle('export-remote-html', (_event, payload: RemoteExportPayload) => exportRemoteHtml(payload))
+
+  ipcMain.handle('copy-image-from-path', (_event, targetPath: string) => {
+    try {
+      const img = nativeImage.createFromPath(targetPath)
+      if (img.isEmpty()) return false
+      clipboard.writeImage(img)
+      return true
+    } catch {
+      return false
+    }
+  })
 
   ipcMain.handle('select-directory', async () => {
     const result = await dialog.showOpenDialog({

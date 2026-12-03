@@ -21,6 +21,30 @@ export interface ImageExportOptions extends PdfExportOptions {
 
 export type ExportResult<T> = ({ ok: true } & T) | { ok: false; error: string }
 
+/** A server-rendered HTML file the shell prints/captures on this computer. */
+export interface RemoteExportRequest {
+  url: string
+  /** Suggested name for the save dialog (extension is enforced). */
+  fileName: string
+  format: 'pdf' | 'png' | 'pngs'
+  width?: number
+  height?: number
+  /** One slide's selector for a single capture. */
+  selector?: string
+  /** `pngs`: `{n}` is replaced with 1-based slide numbers. */
+  selectorTemplate?: string
+  count?: number
+}
+
+export interface RemoteExportResult {
+  ok: boolean
+  /** The saved file, or the chosen directory for `pngs`. */
+  path?: string
+  paths?: string[]
+  canceled?: boolean
+  error?: string
+}
+
 export interface ElectronAPI {
   getBackendPort: () => Promise<number | null>
   getBackendStatus: () => Promise<string>
@@ -55,6 +79,10 @@ export interface ElectronAPI {
   revealPath?: (targetPath: string) => Promise<void>
   exportImage?: (options: ImageExportOptions) => Promise<ExportResult<{ path: string; width: number; height: number }>>
   exportPdf?: (options: PdfExportOptions) => Promise<ExportResult<{ path: string }>>
+  /** Download a server-rendered HTML, then print/capture it locally. */
+  exportRemoteHtml?: (request: RemoteExportRequest) => Promise<RemoteExportResult>
+  /** Put an image already on this disk on the clipboard (server mode). */
+  copyImageFromPath?: (targetPath: string) => Promise<boolean>
   // Listener registrars return an unsubscribe fn for cleanup.
   onBackendStatus: (callback: (data: BackendStatusEvent) => void) => () => void
   onBackendLog: (callback: (line: string) => void) => () => void
