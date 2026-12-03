@@ -87,9 +87,9 @@ jobs:
           gh run download "$RUN_ID" -D artifacts
           find artifacts -maxdepth 2 -type f | sort
 
-      # Validates every manifest against the real files, merges the two
-      # per-arch latest-mac.yml feeds, uploads artifacts then manifests, and
-      # reads everything back anonymously.
+      # Validates every manifest against the real files (a single arm64
+      # latest-mac.yml today; extra per-arch feeds are merged if present),
+      # uploads artifacts then manifests, and reads everything back anonymously.
       - name: Upload and verify COS feed
         env:
           COW_COS_BUCKET: ${{ vars.COW_COS_BUCKET }}

@@ -46,17 +46,12 @@ def _write(path: Path, payload: bytes = b"x") -> Path:
     return path
 
 
-def test_prepare_validates_and_merges_mac_arches(tmp_path):
+def test_prepare_validates_single_arm64_mac_feed(tmp_path):
     root = tmp_path / "artifacts"
     arm_zip = _write(root / "mac-arm64" / "CowAgent-2.5.11-arm64.zip", b"arm")
     arm_dmg = _write(root / "mac-arm64" / "CowAgent-2.5.11-arm64.dmg", b"armdmg")
-    intel_zip = _write(root / "mac-x64" / "CowAgent-2.5.11-x64.zip", b"intel")
-    intel_dmg = _write(root / "mac-x64" / "CowAgent-2.5.11-x64.dmg", b"inteldmg")
     (root / "mac-arm64" / "latest-mac.yml").write_text(
         yaml.safe_dump(_manifest("2.5.11", arm_zip, arm_dmg)), encoding="utf-8"
-    )
-    (root / "mac-x64" / "latest-mac.yml").write_text(
-        yaml.safe_dump(_manifest("2.5.11", intel_zip, intel_dmg)), encoding="utf-8"
     )
     # A leftover installer from a previous version must not be published.
     stale = _write(root / "mac-arm64" / "CowAgent-2.5.9-arm64.zip", b"old")
@@ -66,13 +61,33 @@ def test_prepare_validates_and_merges_mac_arches(tmp_path):
     )
 
     assert stale.name not in release.files
-
+    assert set(release.files) - {"latest-mac.yml"} == {arm_zip.name, arm_dmg.name}
     assert release.version == "2.5.11"
     merged = yaml.safe_load((tmp_path / "stage" / "latest-mac.yml").read_text())
     urls = {entry["url"] for entry in merged["files"]}
-    assert urls == {p.name for p in (arm_zip, arm_dmg, intel_zip, intel_dmg)}
+    assert urls == {arm_zip.name, arm_dmg.name}
     assert release.upload_order[-1] == "latest-mac.yml"
     assert "latest-mac.yml" not in release.upload_order[:-1]
+
+
+def test_single_arm64_manifest_is_a_valid_mac_feed(tmp_path):
+    artifact = _write(tmp_path / "CowAgent-2.5.11-arm64.zip", b"zip")
+    manifest = _manifest("2.5.11", artifact)
+
+    merged = release_desktop.merge_mac_manifests([manifest])
+
+    assert merged["version"] == "2.5.11"
+    assert merged["files"] == manifest["files"]
+    release_desktop.validate_manifest(
+        merged, tmp_path / "latest-mac.yml", {artifact.name: artifact}, "2.5.11"
+    )
+
+
+def test_release_workflow_builds_only_mac_arm64():
+    workflow = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
+    assert "macOS arm64" in workflow
+    assert "macOS x64" not in workflow
+    assert "macos-15-intel" not in workflow
 
 
 def test_prepare_rejects_sha512_mismatch(tmp_path):

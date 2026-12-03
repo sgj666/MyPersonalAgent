@@ -9,10 +9,10 @@ The desktop update feed is a set of static objects in a public-read COS bucket:
     <COW_COS_PUBLIC_BASE_URL>/desktop/<installer files>.blockmap
 
 electron-builder writes the latest*.yml manifests (generic provider; it never
-uploads them). This script is the missing "generic publisher": it merges the
-per-arch macOS manifests, validates every sha512/size against the real files,
-uploads artifacts first and manifests last, then reads everything back
-anonymously to prove the feed is downloadable.
+uploads them). This script is the missing "generic publisher": it validates
+every sha512/size against the real files (merging macOS manifests if more than
+one is present), uploads artifacts first and manifests last, then reads
+everything back anonymously to prove the feed is downloadable.
 
 The fork's bucket (agent-1544885328, ap-beijing) and its public origin are
 built-in defaults; COW_COS_BUCKET / COW_COS_REGION / COW_COS_PUBLIC_BASE_URL
@@ -134,11 +134,11 @@ def write_manifest(data: dict, path: Path) -> None:
 
 
 def merge_mac_manifests(items: list[dict]) -> dict:
-    """Merge electron-builder's per-arch latest-mac.yml into one feed.
+    """Normalize latest-mac.yml, merging extra per-arch feeds if present.
 
-    Each macOS runner emits latest-mac.yml describing only its own arch. The
-    client reads one feed and picks the file that matches its arch, so the feed
-    must list every artifact.
+    The current pipeline builds only macOS arm64, so this is usually a
+    one-element pass-through. Legacy runs that produced two per-arch manifests
+    still merge into the single feed the client reads.
     """
     if not items:
         raise ReleaseError("no macOS manifests to merge")
@@ -665,7 +665,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         action="append",
         choices=("arm64", "x64"),
         default=[],
-        help="arch for --build (repeatable; default mac: arm64+x64, win: x64)",
+        help="arch for --build (repeatable; default mac: arm64, win: x64)",
     )
     parser.add_argument(
         "--stamp-version",
@@ -685,7 +685,12 @@ def main(argv: list[str]) -> int:
     args = parse_args(argv)
     try:
         if args.build:
-            arches = args.arch or (["arm64", "x64"] if args.build == "mac" else ["x64"])
+            arches = args.arch or (["arm64"] if args.build == "mac" else ["x64"])
+            if args.build == "mac" and "x64" in arches:
+                raise ReleaseError(
+                    "macOS x64 is no longer built; use --arch arm64 "
+                    "(Windows keeps --arch x64)."
+                )
             build(args.build, arches, args.version, args.stamp_version)
         elif args.stamp_version:
             raise ReleaseError("--stamp-version only applies together with --build")

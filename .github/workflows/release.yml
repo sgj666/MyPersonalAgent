@@ -1,6 +1,6 @@
 name: Release Desktop
 
-# Builds the desktop client for macOS (arm64 + x64) and Windows (x64) and
+# Builds the desktop client for macOS (arm64) and Windows (x64) and
 # publishes the installers + update manifests to Tencent COS. The app's update
 # feed is the public COS prefix <COW_COS_PUBLIC_BASE_URL>/desktop/, so this
 # workflow and the repo can stay private without affecting updates.
@@ -48,16 +48,11 @@ jobs:
           - name: macOS arm64
             # macos-14 was retired (jobs cancel with "configuration
             # 'macos-14-arm64-us-default' is not supported"); macos-15 is the
-            # current Apple Silicon image, macos-15-intel the x64 one.
+            # current Apple Silicon image. Intel mac builds were dropped.
             os: macos-15
             platform: mac
             arch: arm64
             eb_flags: --mac --arm64
-          - name: macOS x64
-            os: macos-15-intel
-            platform: mac
-            arch: x64
-            eb_flags: --mac --x64
           - name: Windows x64
             os: windows-latest
             platform: win
@@ -132,8 +127,8 @@ jobs:
         if: matrix.platform == 'mac'
         shell: bash
         run: |
+          # Only arm64 macs are built now (see the matrix).
           want=arm64
-          [ "${{ matrix.arch }}" = "arm64" ] || want=x86_64
           got="$(lipo -archs desktop/build/dist/cowagent-backend/cowagent-backend)"
           echo "backend arch: $got (want $want)"
           if [ "$got" != "$want" ]; then

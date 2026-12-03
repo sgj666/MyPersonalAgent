@@ -122,10 +122,10 @@ bucket. The repository can therefore be private without changing the feed.
 gh workflow run release.yml -f version=2.5.11
 ```
 
-`build` produces the installers; `publish-cos` (via `publish-cos.yml`) validates
-the manifests, merges the two per-arch `latest-mac.yml` files, uploads to COS
-and reads everything back anonymously. To re-upload an existing run without
-rebuilding:
+`build` produces the installers (macOS arm64 + Windows x64); `publish-cos`
+(via `publish-cos.yml`) validates the manifests, merges extra per-arch
+`latest-mac.yml` files if present, uploads to COS and reads everything back
+anonymously. To re-upload an existing run without rebuilding:
 
 ```bash
 gh workflow run publish-cos.yml -f run_id=<run_id> -f version=2.5.11

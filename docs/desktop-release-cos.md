@@ -18,7 +18,7 @@ feed URL：https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/
 
 ```
 https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/latest.yml        Windows 清单
-https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/latest-mac.yml    macOS 清单（两架构合并）
+https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/latest-mac.yml    macOS 清单（当前仅 arm64）
 https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/CowAgent-Setup-<ver>-x64.exe
 https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/CowAgent-<ver>-arm64.{dmg,zip}
 https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/*.blockmap
@@ -75,11 +75,12 @@ electron-builder 只生成本地清单，上传由 `scripts/release_desktop.py` 
 gh workflow run release.yml -f version=2.5.11
 ```
 
-1. `build` 矩阵在 macos-15（arm64）、macos-15-intel（x64）、windows-latest（x64）
-   各打一份包。macOS 强制 `CSC_IDENTITY_AUTO_DISCOVERY=false`：不签名、不公证。
+1. `build` 矩阵打 macOS arm64（macos-15）和 Windows x64（windows-latest）各一份包；
+   macOS x64 已不再构建。macOS 强制 `CSC_IDENTITY_AUTO_DISCOVERY=false`：不签名、不公证。
 2. `publish-cos` 调 `publish-cos.yml`：下载本次 run 的全部产物 → 校验 `latest*.yml`
-   里的文件名 / sha512 / size → 合并两架构的 `latest-mac.yml` → 先传安装包和
-   blockmap、最后传清单 → 匿名回读清单逐字节比对、HEAD 校验产物大小。
+   里的文件名 / sha512 / size → 校验单架构 arm64 的 `latest-mac.yml`（若有历史多架构
+   清单则合并）→ 先传安装包和 blockmap、最后传清单 → 匿名回读清单逐字节比对、
+   HEAD 校验产物大小。
 3. 桶/地域/域名有内置默认值；`TENCENTCLOUD_SECRET_ID` / `TENCENTCLOUD_SECRET_KEY`
    任一缺失时 job 直接失败（不会绿着什么都不传）。
 
@@ -100,7 +101,7 @@ python3 -m pip install -r desktop/build/requirements-desktop.txt pyinstaller
 pyinstaller desktop/build/cowagent-backend.spec \
   --noconfirm --distpath desktop/build/dist --workpath desktop/build/build-work
 
-# 2) 打包 + 上传（arm64 + x64 都打；也可 --arch arm64 只打一个）
+# 2) 打包 + 上传（默认只打 macOS arm64；Windows 仍打 x64）
 # 桶/地域/域名用内置默认值；只有 AK/SK 必须提供
 export TENCENTCLOUD_SECRET_ID=... TENCENTCLOUD_SECRET_KEY=...
 python3 scripts/release_desktop.py \
