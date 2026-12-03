@@ -385,9 +385,13 @@ def cos_authorization(
     """
     now = int(time.time()) if now is None else int(now)
     key_time = f"{now};{now + 3600}"
+    # COS derives the signing key as the *hex digest* of HMAC(SecretKey, KeyTime)
+    # and then HMACs the string-to-sign with that hex string as the key. Using
+    # the raw 20-byte digest instead makes every request fail with
+    # SignatureDoesNotMatch.
     sign_key = hmac.new(
         secret_key.encode("utf-8"), key_time.encode("utf-8"), hashlib.sha1
-    ).digest()
+    ).hexdigest()
 
     normalized = {key.lower(): str(value) for key, value in headers.items()}
     header_list = ";".join(sorted(normalized))
@@ -399,7 +403,7 @@ def cos_authorization(
     http_string = f"{method.lower()}\n{path}\n\n{http_headers}\n"
     string_to_sign = f"sha1\n{key_time}\n{_sha1_hex(http_string)}\n"
     signature = hmac.new(
-        sign_key, string_to_sign.encode("utf-8"), hashlib.sha1
+        sign_key.encode("utf-8"), string_to_sign.encode("utf-8"), hashlib.sha1
     ).hexdigest()
     return (
         "q-sign-algorithm=sha1"

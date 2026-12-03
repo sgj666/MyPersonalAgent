@@ -203,6 +203,33 @@ def test_cos_target_builds_encoded_key_and_public_url():
     assert target.public_url("latest.yml") == "https://cdn.example.com/desktop/latest.yml"
 
 
+def test_cos_authorization_matches_the_service_signature_vector():
+    """Pin the whole header against a known-good COS signature.
+
+    The signing key is HMAC(SecretKey, KeyTime) as a *hex string*; using the raw
+    digest instead still produces a plausible-looking header, so only an exact
+    comparison catches that regression (it cost a whole failed release).
+    """
+    auth = release_desktop.cos_authorization(
+        "AKIDtest",
+        "testsecret",
+        "PUT",
+        "/desktop/x.exe",
+        {
+            "host": "example-1250000000.cos.ap-beijing.myqcloud.com",
+            "content-type": "application/octet-stream",
+            "x-cos-acl": "public-read",
+        },
+        now=1700000000,
+    )
+    assert auth == (
+        "q-sign-algorithm=sha1&q-ak=AKIDtest"
+        "&q-sign-time=1700000000;1700003600&q-key-time=1700000000;1700003600"
+        "&q-header-list=content-type;host;x-cos-acl&q-url-param-list="
+        "&q-signature=2d6694bba70470bd59a45077e8f3814f4cdbd8c5"
+    )
+
+
 def test_cos_authorization_covers_sorted_headers():
     auth = release_desktop.cos_authorization(
         "AKIDtest",
