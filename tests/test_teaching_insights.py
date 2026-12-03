@@ -13,6 +13,17 @@ from agent.teaching.insights import facts, import_progress, recent
 from channel.web.api import teaching_insights as api
 
 
+def _agent_exists(agent_id: str) -> bool:
+    """Whether the console would keep this id or fall back to the default Agent."""
+    from agent.registry import get_agent_registry
+
+    try:
+        get_agent_registry().get(agent_id, require_enabled=False)
+        return True
+    except Exception:
+        return False
+
+
 def call(handler, workspace, *, payload=None, query=None):
     defaults = {"agent_id": "", "class_id": "", "unit": "", "kind": "", "limit": "5"}
     defaults.update(query or {})
@@ -24,7 +35,14 @@ def call(handler, workspace, *, payload=None, query=None):
         method = handler().GET if payload is None else handler().POST
         response = json.loads(method())
         auth.assert_called_once_with()
-        root.assert_called_once_with(agent_id=(payload or defaults).get("agent_id") or None)
+        requested = (payload or defaults).get("agent_id") or None
+        # A vanished id resolves to "no selection", which the handler may pass
+        # as None or ""; either way it means the default Agent.
+        actual = root.call_args.kwargs.get("agent_id")
+        if requested and not _agent_exists(requested):
+            assert actual in (None, ""), actual
+        else:
+            assert actual == requested
         return response
 
 
@@ -199,8 +217,10 @@ def test_recent_drafts_mtime_metadata_and_workspace_boundary(tmp_path):
 
 
 def test_agent_scoping_authentication_and_routes(tmp_path):
+    # An id that no longer exists is treated as "no selection": the request is
+    # answered by the default Agent instead of failing (see _live_agent_id).
     for handler in (api.TeachingFactsHandler, api.TeachingRecentHandler):
-        assert call(handler, tmp_path, query={"agent_id": "teacher-b"})["status"] == "success"
+        assert call(handler, tmp_path, query={"agent_id": "vanished-teacher"})["status"] == "success"
         with patch.object(api, "_require_auth", side_effect=PermissionError), \
              patch.object(api, "_get_workspace_root") as root:
             with pytest.raises(PermissionError):

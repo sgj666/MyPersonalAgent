@@ -275,7 +275,22 @@ def verify_account_token(token: str) -> Optional[RuntimeIdentity]:
     claims = read_account_token(token)
     if claims is None:
         return None
-    return RuntimeIdentity(agent_id=claims["agent_id"])
+    agent_id = str(claims.get("agent_id") or "")
+    # A token keeps the Agent it was minted with. When that Agent is gone (the
+    # account was moved onto the shared workbench Agent), every request made
+    # with the old token would raise `unknown agent id` until the user signs in
+    # again. Treat it as "no selection" and let the default Agent answer.
+    if agent_id:
+        from agent.registry import get_agent_registry
+
+        try:
+            get_agent_registry().get(agent_id, require_enabled=False)
+        except KeyError:
+            logger.warning(
+                f"[Account] token names a vanished Agent '{agent_id}'; falling back to the default Agent"
+            )
+            agent_id = ""
+    return RuntimeIdentity(agent_id=agent_id or None)
 
 
 # --- Registration ------------------------------------------------------------

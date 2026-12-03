@@ -182,6 +182,9 @@ class TestConsoleEditsMarkMemoryDirty(unittest.TestCase):
         if agent_id is not None:
             body["agent"] = agent_id
         with patch.object(console_workspace, "_require_auth", lambda: None), \
+                patch("agent.registry.get_agent_registry", return_value=SimpleNamespace(
+                    get=lambda agent_id=None, require_enabled=False: SimpleNamespace(agent_id=agent_id)
+                )), \
                 patch.object(
                     console_workspace, "_editable_target",
                     lambda raw, sid=None, aid=None: (self.service, raw),

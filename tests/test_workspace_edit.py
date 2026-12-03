@@ -369,6 +369,20 @@ def _roots_by_agent(tmp_path):
     return files, _root
 
 
+def _registry(workspace, *agent_ids):
+    """A registry where exactly these Agent ids exist; anything else raises."""
+    profiles = {i: SimpleNamespace(agent_id=i, workspace=str(workspace))
+                for i in agent_ids}
+
+    def _get(agent_id=None, require_enabled=False):
+        key = agent_id or "default"
+        if key not in profiles:
+            raise KeyError(key)
+        return profiles[key]
+
+    return SimpleNamespace(get=_get)
+
+
 def test_write_handler_saves_into_the_agent_the_client_names(tmp_path):
     """Both console clients inject `agent_id`, so the save must follow it."""
     from channel.web.api.workspace import WorkspaceWriteHandler
@@ -376,7 +390,9 @@ def test_write_handler_saves_into_the_agent_the_client_names(tmp_path):
     files, _root = _roots_by_agent(tmp_path)
 
     with patch("channel.web.api.workspace._get_workspace_root", side_effect=_root), \
-         patch("common.state_dir.state_root_str", side_effect=_root):
+         patch("common.state_dir.state_root_str", side_effect=_root), \
+         patch("agent.registry.get_agent_registry",
+               return_value=_registry(tmp_path / "default", "default", "writer")):
         response = _post(WorkspaceWriteHandler, {
             "path": "notes.md",
             "content": "goodbye\n",
@@ -395,7 +411,9 @@ def test_write_handler_still_accepts_the_agent_key(tmp_path):
     files, _root = _roots_by_agent(tmp_path)
 
     with patch("channel.web.api.workspace._get_workspace_root", side_effect=_root), \
-         patch("common.state_dir.state_root_str", side_effect=_root):
+         patch("common.state_dir.state_root_str", side_effect=_root), \
+         patch("agent.registry.get_agent_registry",
+               return_value=_registry(tmp_path / "default", "default", "writer")):
         response = _post(WorkspaceWriteHandler, {
             "path": "notes.md",
             "content": "goodbye\n",
@@ -415,13 +433,38 @@ def test_read_handler_reads_from_the_agent_the_client_names(tmp_path):
     _write(files["writer"], "writer\n")
 
     with patch("channel.web.api.workspace._get_workspace_root", side_effect=_root), \
-         patch("common.state_dir.state_root_str", side_effect=_root):
+         patch("common.state_dir.state_root_str", side_effect=_root), \
+         patch("agent.registry.get_agent_registry",
+               return_value=_registry(tmp_path / "default", "default", "writer")):
         response = _get(WorkspaceReadHandler, {
             "path": "notes.md", "session": "s1", "agent": "", "agent_id": "writer",
         })
 
     assert response["status"] == "success"
     assert response["content"] == "writer\n"
+
+
+def test_a_vanished_agent_id_reads_and_writes_as_the_default_agent(tmp_path):
+    """A client still naming a deleted Agent is served by the default one."""
+    from channel.web.api.workspace import WorkspaceReadHandler, WorkspaceWriteHandler
+
+    files, _root = _roots_by_agent(tmp_path)
+
+    with patch("channel.web.api.workspace._get_workspace_root", side_effect=_root), \
+         patch("common.state_dir.state_root_str", side_effect=_root), \
+         patch("agent.registry.get_agent_registry", return_value=_registry(tmp_path / "default", "default")):
+        read = _get(WorkspaceReadHandler, {
+            "path": "notes.md", "session": "s1", "agent": "", "agent_id": "gone",
+        })
+        write = _post(WorkspaceWriteHandler, {
+            "path": "notes.md", "content": "saved\n", "session": "s1", "agent_id": "gone",
+        })
+
+    assert read["status"] == "success"
+    assert read["content"] == "hello\n"
+    assert write["status"] == "success"
+    assert files["default"].read_text(encoding="utf-8") == "saved\n"
+    assert files["writer"].read_text(encoding="utf-8") == "hello\n"
 
 
 # ----------------------------------------------------------------------

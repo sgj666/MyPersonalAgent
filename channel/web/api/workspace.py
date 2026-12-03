@@ -17,6 +17,7 @@ from channel.web.core._common import (
     _build_preview_url,
     _is_path_allowed,
     _get_workspace_root,
+    _live_agent_id,
     _require_auth,
     _scoped_agent_id,
 )
@@ -281,7 +282,10 @@ class WorkspaceWriteHandler:
             if not isinstance(content, str):
                 return json.dumps({"status": "error", "message": "content must be a string"})
 
-            agent_id = body.get("agent") or body.get("agent_id") or None
+            # Same rule as reads: an id for an Agent that no longer exists means
+            # "no selection", so a stale client saves into the default Agent
+            # instead of failing every write.
+            agent_id = _live_agent_id(str(body.get("agent") or body.get("agent_id") or "")) or None
             svc, rel = _editable_target(raw_path, body.get("session") or None, agent_id)
             try:
                 result = svc.write_text(rel, content, expected_mtime=body.get("expected_mtime"))

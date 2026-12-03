@@ -861,6 +861,27 @@ def _session_agent_id() -> str:
     return identity.agent_id if identity is not None else None
 
 
+def _live_agent_id(agent_id: str) -> str:
+    """``agent_id`` when that Agent still exists, else "" (meaning the default).
+
+    A client keeps the id it was given — in localStorage, in a pinned session,
+    in a saved server.json — and deleting an Agent would otherwise make every
+    request that names it fail with ``unknown agent id``. Browsers cannot be
+    upgraded and the desktop needs a release, so the server treats a vanished id
+    as "no selection" and answers as the default Agent instead.
+    """
+    if not agent_id:
+        return ""
+    from agent.registry import get_agent_registry
+
+    try:
+        get_agent_registry().get(agent_id, require_enabled=False)
+        return agent_id
+    except KeyError:
+        logger.warning(f"[WebChannel] agent '{agent_id}' no longer exists; using the default Agent")
+        return ""
+
+
 def _request_agent_id(source) -> str:
     session_agent = _session_agent_id()
     if session_agent:
@@ -875,7 +896,7 @@ def _request_agent_id(source) -> str:
     # unhashable list reach registry lookups.
     if isinstance(value, (list, tuple)):
         value = value[0] if value else None
-    return value or None
+    return _live_agent_id(str(value)) if value else None
 
 
 def _scoped_agent_id(source) -> str:
