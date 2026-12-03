@@ -1,39 +1,38 @@
 name: Release Desktop
 
-# STAGE 1 of the decoupled release pipeline: BUILD ONLY.
-# Builds the desktop client for macOS (arm64 + x64) and Windows (x64), mirrors
-# the installers to R2, and registers them in D1 as UNPUBLISHED (is_latest=0)
-# so the website keeps serving the previous release. It does NOT notarize
-# (Apple's notary service stalls this large bundle for hours) and does NOT
-# create a GitHub Release.
+# Builds the desktop client for macOS (arm64 + x64) and Windows (x64) and
+# publishes the installers + update manifests to Tencent COS. The app's update
+# feed is the public COS prefix <COW_COS_PUBLIC_BASE_URL>/desktop/, so this
+# workflow and the repo can stay private without affecting updates.
 #
-# Full flow:
-#   1. (this workflow) build + upload to R2 + D1 as unpublished.
-#   2. (local, manual) download the mac dmgs, notarize + staple them, then
-#      re-upload the stapled dmgs to R2.
-#   3. (Publish Desktop workflow) flip D1 is_latest=1 and attach GitHub
-#      Release assets — makes the version live on the site.
+# macOS is unsigned and un-notarized (CSC_IDENTITY_AUTO_DISCOVERY=false): no
+# Apple Developer certificate or notary step. Users open the app via
+# System Settings -> Privacy & Security -> Open Anyway on first launch; see
+# docs/desktop-release-cos.md.
 #
-# Manual only: run stage 1 via workflow_dispatch. Tag pushes do NOT trigger a
-# build, so cutting a release tag never rebuilds installers or overwrites R2.
+# The publish job refuses to run without every COS variable/secret, so a
+# missing credential fails the run instead of reporting a green no-op.
+#
+# Manual only: run via workflow_dispatch. Tag pushes do NOT trigger a build, so
+# cutting a release tag never rebuilds installers or overwrites COS.
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to stamp (e.g. 1.0.0-test). Used for package.json and R2 path."
+        description: "Version to stamp (plain semver, e.g. 2.5.11). Used for package.json, cli/VERSION and the COS feed."
         type: string
         default: "0.0.0-dev"
       publish_r2:
         description: "Upload installers to R2 + register in D1 (needs Cloudflare secrets)"
         type: boolean
         default: false
-      publish_github:
-        description: "Create a GitHub Release with the installers + latest*.yml — this fork's own update feed"
+      publish_cos:
+        description: "Upload installers + latest*.yml to Tencent COS (the update feed)"
         type: boolean
-        default: false
+        default: true
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -199,6 +198,10 @@ jobs:
       - name: Stage product flavor
         working-directory: desktop
         shell: bash
+        env:
+          # Baked into resources/app-config.json's updateFeedUrl. The flavor
+          # fails the build when it is missing rather than shipping a dead feed.
+          COW_COS_PUBLIC_BASE_URL: ${{ vars.COW_COS_PUBLIC_BASE_URL }}
         run: node scripts/apply-flavor.mjs teacher-workbench
 
       # Compile renderer + main in its OWN step, alone, so the npm.cmd batch
@@ -239,12 +242,14 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Signing secrets are passed through as-is; we only export them to the
-          # environment below when non-empty. An empty CSC_LINK would make
-          # electron-builder try to load a bogus certificate and fail, so unset
-          # is the correct state for unsigned builds.
-          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
-          MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          # macOS is intentionally unsigned: no Developer ID certificate, no
+          # notarization. electron-builder would otherwise hunt for a cert and
+          # fail. Users get the standard Gatekeeper "Open Anyway" path (see
+          # docs/desktop-release-cos.md).
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          # The COS public origin is baked into app-update.yml and the flavor's
+          # updateFeedUrl at build time.
+          COW_COS_PUBLIC_BASE_URL: ${{ vars.COW_COS_PUBLIC_BASE_URL }}
           # Windows code signing via the signing CLI. Credentials are
           # secrets; SIGNTOOL_PATH was exported by the download step above.
           # COW_SIGN_DRY_RUN (repo variable) lets us validate the whole pipeline
@@ -254,33 +259,10 @@ jobs:
           SIGNTOOL_CERT_CODE: ${{ secrets.SIGNTOOL_CERT_CODE }}
           COW_SIGN_DRY_RUN: ${{ vars.COW_SIGN_DRY_RUN }}
         run: |
-          # Pick the signing cert for THIS platform only. The mac and win secrets
-          # are both present in the job env, but a mac cert must never leak into a
-          # Windows build (electron-builder would try to load it and fail), and
-          # vice versa. electron-builder reads a single CSC_LINK/CSC_KEY_PASSWORD
-          # pair, so we set it per-platform. An empty CSC_LINK is treated by
-          # electron-builder as a broken cert path, so we leave it entirely unset
-          # for an unsigned build.
-          #
-          # NOTE: we only ever `export`, never `unset`, GitHub-injected env vars
-          # (an `unset` can return non-zero and abort under errexit).
-          # macOS keeps the classic CSC_LINK (.p12) flow. Windows no longer uses
-          # a local .pfx (EV private keys can't be exported since 2023); it signs
-          # via the CLI wired into electron-builder.win.js instead, using the
-          # SIGNTOOL_* env already set above — nothing to export here.
-          case "${{ matrix.platform }}" in
-            mac)
-              if [ -n "$MAC_CSC_LINK" ]; then
-                export CSC_LINK="$MAC_CSC_LINK"
-                export CSC_KEY_PASSWORD="$MAC_CSC_KEY_PASSWORD"
-              fi
-              ;;
-          esac
-
-          # Never let electron-builder publish: our publish target is a generic
-          # (read-only) feed served from R2/D1, which it can't upload to. We mirror
-          # installers to R2 and register them in D1 ourselves (publish-r2 job).
-          # `--publish never` still emits the latest*.yml files.
+          # Never let electron-builder upload: the generic COS provider only
+          # writes latest*.yml locally, and scripts/release_desktop.py performs
+          # the upload in the publish-cos job. `--publish never` still emits the
+          # manifests.
           #
           # CONFIG PER PLATFORM: each platform loads its OWN dynamic config.
           #   mac -> electron-builder.js     (injects mac.binaries for signing)
@@ -306,7 +288,7 @@ jobs:
           node node_modules/electron-builder/cli.js ${{ matrix.eb_flags }} $config_arg --publish never
 
       # Upload artifacts regardless of outcome, so a failed run still surfaces
-      # the built installers (and, on success, the notarized+stapled dmg).
+      # the built installers for inspection or a manual COS publish.
       - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -345,12 +327,12 @@ jobs:
       # its R2 bucket (served as cowagent.ai/update + /download) and its D1
       # registry. This repo is the 教师工作台 fork, so letting it run would
       # replace the upstream product's official downloads with this build.
-      # Use publish_github instead; set the repo variable ALLOW_UPSTREAM_PUBLISH
+      # Use publish_cos instead; set the repo variable ALLOW_UPSTREAM_PUBLISH
       # to 'true' only if this really is the upstream repository.
       - name: Refuse to publish to the upstream product's R2/D1
         if: vars.ALLOW_UPSTREAM_PUBLISH != 'true'
         run: |
-          echo "::error::publish_r2 targets the UPSTREAM CowAgent R2 bucket + D1 registry. This is a fork — use publish_github instead."
+          echo "::error::publish_r2 targets the UPSTREAM CowAgent R2 bucket + D1 registry. This is a fork — use publish_cos instead."
           exit 1
 
       - name: Guard on Cloudflare secrets
@@ -467,33 +449,24 @@ jobs:
           echo "==> D1 statements:"; cat d1.sql
           npx --yes wrangler@latest d1 execute cow-desktop --remote --file d1.sql
 
-  # This fork's own update feed: a normal GitHub Release (not draft, not
-  # prerelease) holding the Windows installer + latest.yml, plus the signed
-  # macOS dmg/zip set + merged latest-mac.yml when MAC_CSC_LINK is configured.
-  # The actual publishing lives in publish-existing.yml so the same logic can
-  # re-publish an existing build without rebuilding, and so the per-platform
-  # asset rules sit in one place.
+  # Publish the installers + update manifests to Tencent COS. The upload logic
+  # (and the ability to re-publish an existing run) lives in publish-cos.yml.
+  # electron-updater reads latest.yml / latest-mac.yml from the public COS
+  # prefix, so the repo can be private.
   #
-  # Version must be plain semver (2.3.0, not 2.2.2-win-test): a prerelease
-  # version makes electron-builder emit "<tag>.yml" instead of "latest.yml", and
-  # "releases/latest" skips prereleases entirely.
-  publish-github:
-    name: Publish GitHub Release (own update feed)
+  # Version must be plain semver (2.3.0, not 2.2.2-win-test): a prerelease makes
+  # electron-builder emit "<tag>.yml" instead of "latest.yml", and clients look
+  # for the literal latest*.yml name.
+  publish-cos:
+    name: Publish to Tencent COS (update feed)
     needs: build
-    # The called workflow reads the build artifacts with the Actions API, so the
-    # caller must grant it more than the workflow-level `contents: write`
-    # default (which sets every other scope to none).
     permissions:
-      contents: write
+      contents: read
       actions: read
-    # `always()` so a macOS leg failing (runner retirements, mac-only signing
-    # flakiness) cannot strand a finished Windows build. The called workflow
-    # still refuses to publish without a .exe and a latest.yml.
     if: >-
-      always() &&
       github.event_name == 'workflow_dispatch' &&
-      github.event.inputs.publish_github == 'true'
-    uses: ./.github/workflows/publish-existing.yml
+      github.event.inputs.publish_cos == 'true'
+    uses: ./.github/workflows/publish-cos.yml
     secrets: inherit
     with:
       run_id: ${{ github.run_id }}
