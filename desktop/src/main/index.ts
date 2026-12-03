@@ -390,6 +390,65 @@ function imageFileName(srcURL: string): string {
   return `image-${Date.now()}.png`
 }
 
+
+/** Save any URL the console can reach to a file the user picks.
+ *
+ * Order matters: the dialog comes FIRST, then the bytes. Doing it the other way
+ * round kept the button silently dead for the whole transfer (this link runs at
+ * ~200 KB/s, so 9MB is ~45s of nothing), which reads as "the click did nothing".
+ *
+ * The body is streamed to disk and every chunk is reported back, so a long
+ * download shows real progress instead of a spinner, and a stalled one fails
+ * with a message instead of hanging forever.
+ */
+async function saveFileFromUrl(
+  event: Electron.IpcMainInvokeEvent,
+  srcURL: string,
+  fileName: string
+): Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }> {
+  try {
+    const safeName = (fileName || 'download').split(/[\\/]/).pop() || 'download'
+    const opts = { defaultPath: path.join(app.getPath('downloads'), safeName) }
+    const result = mainWindow
+      ? await dialog.showSaveDialog(mainWindow, opts)
+      : await dialog.showSaveDialog(opts)
+    if (result.canceled || !result.filePath) return { ok: false, canceled: true }
+    const target = result.filePath
+
+    const res = await net.fetch(srcURL, { signal: AbortSignal.timeout(30 * 60_000) })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    const total = Number(res.headers.get('content-length') || 0)
+    const out = fs.createWriteStream(target)
+    let written = 0
+    if (res.body) {
+      const reader = res.body.getReader()
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        if (value) {
+          written += value.byteLength
+          if (!out.write(Buffer.from(value))) {
+            await new Promise<void>((resolve) => out.once('drain', () => resolve()))
+          }
+          event.sender.send('save-progress', { written, total })
+        }
+      }
+    } else {
+      const buf = Buffer.from(await res.arrayBuffer())
+      written = buf.byteLength
+      out.write(buf)
+    }
+    await new Promise<void>((resolve, reject) => {
+      out.on('error', reject)
+      out.end(() => resolve())
+    })
+    return { ok: true, path: target }
+  } catch (err) {
+    console.error('[Electron] Save file failed:', err)
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
 async function saveImageFromUrl(srcURL: string): Promise<void> {
   try {
     const buf = await fetchImageBuffer(srcURL)
@@ -755,6 +814,9 @@ function setupIPC() {
     await startBackend()
     return saved
   })
+
+  ipcMain.handle('save-file-from-url', (event, payload: { url: string; fileName?: string }) =>
+    saveFileFromUrl(event, payload?.url || '', payload?.fileName || 'download'))
 
   ipcMain.handle('select-directory', async () => {
     const result = await dialog.showOpenDialog({

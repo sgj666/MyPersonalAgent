@@ -35,6 +35,15 @@ export interface ElectronAPI {
   /** This machine's IPv4 addresses on private networks. */
   getLanAddresses?: () => Promise<string[]>
   restartBackend: () => Promise<boolean>
+  /** Save a URL onto this computer; resolves canceled when the user closes the dialog. */
+  saveFileFromUrl?: (payload: { url: string; fileName?: string }) => Promise<{
+    ok: boolean
+    path?: string
+    canceled?: boolean
+    error?: string
+  }>
+  /** Byte counter while a save is streaming; total is 0 when unknown. */
+  onSaveProgress?: (callback: (data: { written: number; total: number }) => void) => () => void
   /** Local (bundled Python backend) or a CowAgent server elsewhere. */
   getServerConfig?: () => Promise<{ mode: 'local' | 'remote'; url: string }>
   setServerConfig?: (config: { mode?: 'local' | 'remote'; url?: string }) => Promise<{ mode: 'local' | 'remote'; url: string }>

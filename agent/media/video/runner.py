@@ -54,6 +54,10 @@ _ERROR_HINTS: Tuple[Tuple[str, str], ...] = (
     ("unsupported url", "unsupported_url"),
     ("no video formats", "unsupported_url"),
     ("requested format is not available", "quality"),
+    # Bilibili answers 412 to guest requests from datacenter IPs; importing the
+    # site's cookies (视频下载 → 登录) is what lifts it.
+    ("precondition failed", "blocked"),
+    ("error: 412", "blocked"),
     ("timed out", "network"),
     ("connection", "network"),
     ("unable to download", "network"),
@@ -301,6 +305,11 @@ def probe(url: str, timeout: int = 60) -> Dict:
         if out.returncode != 0:
             raise RunnerError(*_failure(out.stderr or "")) from None
         raise RunnerError("unknown", "解析结果无法识别。", out.stdout[:400]) from None
+    # `-J` prints a literal `null` when extraction fails but the process still
+    # exits 0 (a warning-level refusal, e.g. bilibili's 412 anti-bot answer).
+    # Report what yt-dlp said instead of dying on info.get("formats").
+    if not isinstance(info, dict):
+        raise RunnerError(*_failure(out.stderr or "")) from None
     return _info_summary(info)
 
 
@@ -588,6 +597,8 @@ def _failure(stderr: str) -> Tuple[str, str, str]:
             break
     message = {
         "needs_login": "这条内容需要登录才能看。",
+        "blocked": ("平台风控拦截了这个请求（B 站常见的 HTTP 412）。"
+                    "在「视频下载」里先扫码登录一次，让服务器带上你的 Cookie 再试。"),
         "not_found": "作品不存在、已删除，或者仅作者本人可见。",
         "unsupported_url": "这个链接不是可下载的视频页。",
         "quality": "这个清晰度拿不到（可能需要登录或大会员）。",

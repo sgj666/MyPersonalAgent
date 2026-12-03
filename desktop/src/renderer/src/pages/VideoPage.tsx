@@ -8,10 +8,10 @@
  * access, platform support and the disclaimer. */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Film, FolderOpen, Link2, Play, RotateCw, Trash2, X } from 'lucide-react'
+import { Download, Film, FolderOpen, Link2, Play, RotateCw, Trash2, X } from 'lucide-react'
 import apiClient from '../api/client'
 import type { VideoItem, VideoProbe, VideoStatus } from '../api/client'
-import { t } from '../i18n'
+import { t, tf } from '../i18n'
 
 type Stage = 'idle' | 'probing' | 'ready' | 'downloading' | 'done' | 'error'
 
@@ -91,6 +91,24 @@ const VideoPage: React.FC<{ baseUrl: string }> = ({ baseUrl }) => {
   const [transcodeNote, setTranscodeNote] = useState('')
   const [error, setError] = useState<{ code: string; message: string; detail?: string } | null>(null)
   const [loginPlatform, setLoginPlatform] = useState('')
+  // Remote mode: the file lives on the server, so there is no local folder to
+  // reveal — the save-to-this-computer action replaces it.
+  const [remote, setRemote] = useState(false)
+  // Feedback for the two per-item actions; without it a 9MB save or a delete
+  // looks like a dead button.
+  const [notice, setNotice] = useState('')
+  // Where this computer's copy of the finished video went (server mode saves
+  // automatically on completion); the result panel acts on that path, because
+  // the server's path means nothing to Finder.
+  const [localPath, setLocalPath] = useState('')
+  const [busyPath, setBusyPath] = useState('')
+
+  useEffect(() => {
+    window.electronAPI
+      ?.getServerConfig?.()
+      .then((cfg) => setRemote(!!cfg && cfg.mode === 'remote'))
+      .catch(() => {})
+  }, [])
   const [loginState, setLoginState] = useState<{ qr?: string; key?: string; text: string; tone: 'muted' | 'ok' | 'warn' } | null>(null)
   const streamRef = useRef<EventSource | null>(null)
   const pollRef = useRef<number | null>(null)
@@ -221,6 +239,13 @@ const VideoPage: React.FC<{ baseUrl: string }> = ({ baseUrl }) => {
         setStage('done')
         loadRecent()
         loadStatus()
+        // "Download video" means download it: in server mode the bytes landed on
+        // the server, so save them here too instead of making the user hunt for
+        // a second button.
+        if (remote && payload.path) {
+          setLocalPath('')
+          void saveToLocal(String(payload.path))
+        }
       } else if (payload.stage === 'error') {
         closeStream()
         setError({
@@ -276,10 +301,15 @@ const VideoPage: React.FC<{ baseUrl: string }> = ({ baseUrl }) => {
             setLoginState({ text: t('tw_video_login_expired'), tone: 'warn' })
             return
           }
-          setLoginState({
+          // Keep the QR on screen: a fresh object here replaced the one that
+          // carried `qr`, so the code vanished on the first poll (~800ms) and
+          // the dialog sat on "waiting to scan" with nothing to scan.
+          setLoginState((prev) => ({
+            qr: prev?.qr,
+            key: prev?.key,
             text: data.state === 'scanned' ? t('tw_video_login_scanned') : t('tw_video_login_waiting'),
             tone: 'muted',
-          })
+          }))
           pollRef.current = window.setTimeout(tick, platform === 'bilibili' ? 1500 : 2500)
         } catch (e) {
           setLoginState({ text: (e as Error).message, tone: 'warn' })
@@ -289,6 +319,67 @@ const VideoPage: React.FC<{ baseUrl: string }> = ({ baseUrl }) => {
     },
     [loadStatus, stopPolling]
   )
+
+  useEffect(() => {
+    const off = window.electronAPI?.onSaveProgress?.(({ written, total }) => {
+      setNotice(
+        total > 0
+          ? tf('tw_video_saving_progress', { done: fmtBytes(written), total: fmtBytes(total) })
+          : tf('tw_video_saving_bytes', { done: fmtBytes(written) })
+      )
+    })
+    return () => off?.()
+  }, [])
+
+  /** Save a server-side video onto this computer.
+   *
+   * In remote mode the file lives on the server, so `shell.openPath(reveal)`
+   * has nothing to show. The browser's own save dialog is what the user wants,
+   * and a blob URL is same-origin, so `<a download>` is honoured even though
+   * the renderer runs from file://.
+   */
+  const saveToLocal = useCallback(async (path: string): Promise<string> => {
+    const fileName = path.split('/').pop() || 'video.mp4'
+    const url = apiClient.getVideoFileUrl(path)
+    setError(null)
+    // The shell saves through a dialog + stream: a blob round-trip would hold
+    // the whole video in the renderer's memory, and `<a download>` is ignored
+    // for a cross-origin URL from file://. Both failed silently before.
+    const api = window.electronAPI
+    if (api?.saveFileFromUrl) {
+      setNotice(t('tw_video_saving'))
+      const res = await api.saveFileFromUrl({ url, fileName })
+      if (res.ok) {
+        setLocalPath(res.path || '')
+        setNotice(tf('tw_video_saved_to', { path: res.path || '' }))
+        return res.path || ''
+      }
+      if (res.canceled) {
+        setNotice('')
+        return ''
+      }
+      setNotice('')
+      setError({ code: 'save', message: res.error || t('tw_save_failed') })
+      return ''
+    }
+    try {
+      const response = await fetch(url, { credentials: 'include' })
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      const blob = await response.blob()
+      const objectUrl = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = objectUrl
+      a.download = fileName
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000)
+      return fileName
+    } catch (e) {
+      setError({ code: 'save', message: (e as Error).message })
+      return ''
+    }
+  }, [])
 
   const startLogin = useCallback(
     async (platform: string) => {
@@ -562,11 +653,39 @@ const VideoPage: React.FC<{ baseUrl: string }> = ({ baseUrl }) => {
                   <div className="mt-3 flex flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={() => apiClient.revealVideo(result.path).catch(() => {})}
+                      onClick={() => {
+                        // Server mode: the file lives on the server, so "open the
+                        // folder" has to mean the copy on this computer. Save it
+                        // first when the automatic save was skipped or cancelled.
+                        if (!remote) {
+                          apiClient.revealVideo(result.path).catch(() => {})
+                          return
+                        }
+                        void (async () => {
+                          if (localPath) {
+                            // Already on this computer: reveal instantly.
+                            await window.electronAPI?.revealPath?.(localPath).catch(() => {})
+                            return
+                          }
+                          // Not saved yet: say so now, then save and reveal.
+                          setNotice(t('tw_video_saving'))
+                          const target = await saveToLocal(result.path)
+                          if (target) await window.electronAPI?.revealPath?.(target).catch(() => {})
+                        })()
+                      }}
                       className="h-8 rounded-lg border border-[rgba(84,70,60,0.14)] px-3 text-[12.5px] font-extrabold text-[#2A2630] dark:border-white/15 dark:text-[#E9EFF5]"
                     >
-                      {t('tw_video_open_folder')}
+                      {remote ? t('tw_video_show_local') : t('tw_video_open_folder')}
                     </button>
+                    {remote && localPath && (
+                      <button
+                        type="button"
+                        onClick={() => window.electronAPI?.openPath?.(localPath).catch(() => {})}
+                        className="h-8 rounded-lg border border-[rgba(84,70,60,0.14)] px-3 text-[12.5px] font-extrabold text-[#2A2630] dark:border-white/15 dark:text-[#E9EFF5]"
+                      >
+                        {t('tw_video_play_local')}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => navigator.clipboard?.writeText(result.title || result.path).catch(() => {})}
@@ -646,6 +765,9 @@ const VideoPage: React.FC<{ baseUrl: string }> = ({ baseUrl }) => {
             <section className="rounded-[18px] border border-[rgba(84,70,60,0.14)] bg-white p-5 shadow-sm dark:border-white/10 dark:bg-[#171C21]">
               <div className="mb-3 flex items-center justify-between">
                 <h2 className="text-[17px] text-[#2A2630] dark:text-[#E9EFF5]">{t('tw_video_recent')}</h2>
+              {notice && (
+                <p className="text-[11.5px] font-bold text-[#6B6371] dark:text-[#A9B5C1]">{notice}</p>
+              )}
               </div>
               {recent.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-[rgba(84,70,60,0.2)] px-4 py-6 text-center text-[11.5px] font-bold leading-relaxed text-[#9A929F] dark:border-white/15">
@@ -699,20 +821,50 @@ const VideoPage: React.FC<{ baseUrl: string }> = ({ baseUrl }) => {
                           {fmtBytes(item.size)}
                           <button
                             type="button"
+                            disabled={busyPath === item.path}
+                            onClick={() => {
+                              setBusyPath(item.path)
+                              void saveToLocal(item.path).finally(() => setBusyPath(''))
+                            }}
+                            title={t('tw_video_save_local')}
+                            aria-label={t('tw_video_save_local')}
+                            className="ml-auto grid h-6 w-6 place-items-center rounded-md border border-[rgba(84,70,60,0.14)] bg-white text-[#6B6371] hover:text-[#2A2630] dark:border-white/15 dark:bg-[#171C21] dark:text-[#A9B5C1] dark:hover:text-[#E9EFF5]"
+                          >
+                            <Download size={12} />
+                          </button>
+                          {!remote && (
+                          <button
+                            type="button"
                             onClick={() => apiClient.revealVideo(item.path).catch(() => {})}
                             title={t('tw_video_open_folder')}
                             aria-label={t('tw_video_open_folder')}
-                            className="ml-auto grid h-6 w-6 place-items-center rounded-md border border-[rgba(84,70,60,0.14)] bg-white text-[#6B6371] hover:text-[#2A2630] dark:border-white/15 dark:bg-[#171C21] dark:text-[#A9B5C1] dark:hover:text-[#E9EFF5]"
+                            className="grid h-6 w-6 place-items-center rounded-md border border-[rgba(84,70,60,0.14)] bg-white text-[#6B6371] hover:text-[#2A2630] dark:border-white/15 dark:bg-[#171C21] dark:text-[#A9B5C1] dark:hover:text-[#E9EFF5]"
                           >
                             <FolderOpen size={12} />
                           </button>
+                          )}
                           <button
                             type="button"
+                            disabled={busyPath === item.path}
                             onClick={() => {
+                              setError(null)
+                              setBusyPath(item.path)
+                              setNotice(t('tw_video_deleting'))
                               void apiClient
                                 .deleteVideo(item.path)
-                                .then(() => loadRecent())
-                                .catch(() => undefined)
+                                .then(() => {
+                                  setNotice('')
+                                  // Drop it here as well: a refresh that fails
+                                  // (or races the file unlink) used to leave a
+                                  // tile for a file that no longer exists.
+                                  setRecent((list) => list.filter((row) => row.path !== item.path))
+                                  return loadRecent()
+                                })
+                                .catch((e: Error) => {
+                                  setNotice('')
+                                  setError({ code: 'delete', message: e.message })
+                                })
+                                .finally(() => setBusyPath(''))
                             }}
                             title={t('tw_video_delete')}
                             aria-label={t('tw_video_delete')}

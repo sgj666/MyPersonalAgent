@@ -516,6 +516,9 @@ function vdRenderRecent(items) {
             '</div>' +
             '<span class="t" title="' + vdEsc(name) + '">' + vdEsc(title) + '</span>' +
             '<span class="m">' + chip + vdBytes(item.size) + ' · ' + vdWhen(item.mtime) +
+            '<button type="button" class="vd-tile-open" data-act="download" title="' +
+            vdEsc(t('tw_video_save_local')) + '" aria-label="' + vdEsc(t('tw_video_save_local')) +
+            '"><i class="fas fa-download"></i></button>' +
             '<button type="button" class="vd-tile-open" data-act="reveal" title="' +
             vdEsc(t('tw_video_open_folder')) + '" aria-label="' + vdEsc(t('tw_video_open_folder')) +
             '"><i class="fas fa-folder-open"></i></button>' +
@@ -531,6 +534,19 @@ function vdRenderRecent(items) {
         if (!tile) return;
         if (e.target.closest('[data-act="delete"]') || e.target.closest('.vd-tile-x')) {
             vdDelete(tile.dataset.path);
+            return;
+        }
+        if (e.target.closest('[data-act="download"]')) {
+            // Same endpoint the workspace uses: `download=1` makes the response
+            // an attachment, so the browser writes it to the user's own machine
+            // instead of opening a tab (the file lives on the server).
+            e.stopPropagation();
+            const a = document.createElement('a');
+            a.href = '/api/file?path=' + encodeURIComponent(tile.dataset.path) + '&download=1';
+            a.download = '';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
             return;
         }
         if (e.target.closest('[data-act="reveal"]')) {

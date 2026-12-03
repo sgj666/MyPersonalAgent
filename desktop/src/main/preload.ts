@@ -30,6 +30,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   setServerConfig: (config: { mode?: 'local' | 'remote'; url?: string }) =>
     ipcRenderer.invoke('set-server-config', config),
   selectDirectory: () => ipcRenderer.invoke('select-directory'),
+  // Save a URL the console can reach onto this computer (video download).
+  saveFileFromUrl: (payload: { url: string; fileName?: string }) =>
+    ipcRenderer.invoke('save-file-from-url', payload),
+  onSaveProgress: (callback: (data: { written: number; total: number }) => void) => {
+    const handler = (_event: unknown, data: { written: number; total: number }) => callback(data)
+    ipcRenderer.on('save-progress', handler)
+    return () => ipcRenderer.removeListener('save-progress', handler)
+  },
   selectFile: (filters?: Electron.FileFilter[]) => ipcRenderer.invoke('select-file', filters),
   openPath: (targetPath: string) => ipcRenderer.invoke('open-path', targetPath) as Promise<string>,
   revealPath: (targetPath: string) => ipcRenderer.invoke('reveal-path', targetPath) as Promise<void>,
