@@ -463,7 +463,15 @@ def upload_file(target: CosTarget, path: Path, name: str, secret_id: str, secret
     size = path.stat().st_size
     object_path = target.object_path(name)
     content_type = "application/octet-stream"
-    signed_headers = {"host": target.host, "content-type": content_type}
+    # The bucket can stay private: mark every object public-read explicitly.
+    # This header MUST be covered by the signature (and therefore listed in
+    # q-header-list) and sent on the request.
+    object_acl = "public-read"
+    signed_headers = {
+        "host": target.host,
+        "content-type": content_type,
+        "x-cos-acl": object_acl,
+    }
     authorization = cos_authorization(
         secret_id, secret_key, "PUT", object_path, signed_headers
     )
@@ -474,6 +482,7 @@ def upload_file(target: CosTarget, path: Path, name: str, secret_id: str, secret
         conn.putheader("Host", target.host)
         conn.putheader("Content-Type", content_type)
         conn.putheader("Content-Length", str(size))
+        conn.putheader("x-cos-acl", object_acl)
         conn.putheader("Authorization", authorization)
         conn.endheaders()
         with path.open("rb") as fh:

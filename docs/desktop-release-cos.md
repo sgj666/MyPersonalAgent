@@ -61,6 +61,8 @@ electron-builder 只生成本地清单，上传由 `scripts/release_desktop.py` 
 桶要求：
 
 - 匿名用户可 `GET`/`HEAD` `desktop/*`（electron-updater 直接匿名下载）。
+  上传脚本给每个对象带签名头 `x-cos-acl: public-read`，所以**对象逐个公开读，
+  桶本身可以保持私有**，无需把整桶改成公有读。
 - 中文网络可直连；如果套 CDN，`COW_COS_PUBLIC_BASE_URL` 填 CDN 域名。
 - 上传账号至少需要该前缀的 `PutObject`、`GetObject`、`HeadObject`。
 - 不需要开静态网站，也不需要 CORS（更新走主进程 HTTP，不是浏览器 fetch）。

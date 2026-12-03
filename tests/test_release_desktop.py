@@ -201,3 +201,100 @@ def test_cos_authorization_covers_sorted_headers():
     assert "q-sign-time=1700000000;1700003600" in auth
     assert "q-header-list=content-type;host" in auth
     assert "q-url-param-list=&" in auth
+
+
+def test_cos_authorization_normalizes_header_case_and_order():
+    lower = release_desktop.cos_authorization(
+        "AKIDtest",
+        "SECRETtest",
+        "PUT",
+        "/desktop/latest.yml",
+        {
+            "host": "bucket.cos.ap-guangzhou.myqcloud.com",
+            "x-cos-acl": "public-read",
+            "Content-Type": "application/octet-stream",
+        },
+        now=1700000000,
+    )
+    upper = release_desktop.cos_authorization(
+        "AKIDtest",
+        "SECRETtest",
+        "PUT",
+        "/desktop/latest.yml",
+        {
+            "Host": "bucket.cos.ap-guangzhou.myqcloud.com",
+            "X-Cos-ACL": "public-read",
+            "content-type": "application/octet-stream",
+        },
+        now=1700000000,
+    )
+    assert "q-header-list=content-type;host;x-cos-acl" in lower
+    assert lower == upper
+
+
+class _FakeResponse:
+    status = 200
+
+    def read(self, _size: int = -1) -> bytes:
+        return b""
+
+
+class _FakeConnection:
+    instances: list["_FakeConnection"] = []
+
+    def __init__(self, host: str, timeout: int | None = None):
+        self.host = host
+        self.timeout = timeout
+        self.method = ""
+        self.path = ""
+        self.headers: list[tuple[str, str]] = []
+        self.body = b""
+        self.closed = False
+        _FakeConnection.instances.append(self)
+
+    def putrequest(self, method: str, path: str, **kwargs) -> None:
+        self.method = method
+        self.path = path
+
+    def putheader(self, name: str, value: str) -> None:
+        self.headers.append((name, value))
+
+    def endheaders(self) -> None:
+        pass
+
+    def send(self, chunk: bytes) -> None:
+        self.body += chunk
+
+    def getresponse(self) -> _FakeResponse:
+        return _FakeResponse()
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_upload_file_sets_and_signs_public_read_acl(tmp_path, monkeypatch):
+    artifact = _write(tmp_path / "CowAgent-Setup-2.5.11-x64.exe", b"payload")
+    monkeypatch.setattr(release_desktop.http.client, "HTTPSConnection", _FakeConnection)
+    _FakeConnection.instances.clear()
+    target = release_desktop.CosTarget(
+        bucket="agent-1544885328",
+        region="ap-beijing",
+        public_base="https://agent-1544885328.cos.ap-beijing.myqcloud.com",
+    )
+
+    release_desktop.upload_file(
+        target, artifact, artifact.name, "AKIDtest", "SECRETtest"
+    )
+
+    (conn,) = _FakeConnection.instances
+    headers = {name.lower(): value for name, value in conn.headers}
+    assert conn.method == "PUT"
+    assert conn.path == "/desktop/CowAgent-Setup-2.5.11-x64.exe"
+    assert headers["x-cos-acl"] == "public-read"
+    assert headers["content-type"] == "application/octet-stream"
+    assert int(headers["content-length"]) == artifact.stat().st_size
+    # The ACL must be signed, not merely sent: COS rejects unsigned x-cos-*.
+    authorization = headers["authorization"]
+    assert "q-header-list=content-type;host;x-cos-acl" in authorization
+    assert conn.body == b"payload"
+    assert conn.closed is True
