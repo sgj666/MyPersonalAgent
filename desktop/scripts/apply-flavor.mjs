@@ -43,6 +43,21 @@ function clear() {
   console.log('[flavor] cleared resources/app-config.json and resources/themes')
 }
 
+// A flavor may reference deployment-specific values (e.g. the COS update feed
+// origin) as ${ENV_NAME}. They are expanded here, at stage time, so no bucket
+// domain or credential-shaped value has to be committed. An unset variable is a
+// hard error: staging a literal ${...} would bake a dead feed into the app.
+function expandEnv(text, src) {
+  return text.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (match, name) => {
+    const value = process.env[name]
+    if (value === undefined || value === '') {
+      console.error(`[flavor] ${src} references ${match} but ${name} is not set`)
+      process.exit(1)
+    }
+    return value
+  })
+}
+
 function apply(name) {
   const flavorDir = path.join(root, 'flavors', name)
   if (!fs.existsSync(flavorDir)) {
@@ -53,7 +68,8 @@ function apply(name) {
   const srcConfig = path.join(flavorDir, 'app-config.json')
   if (fs.existsSync(srcConfig)) {
     fs.mkdirSync(resourcesDir, { recursive: true })
-    fs.copyFileSync(srcConfig, configFile)
+    const expanded = expandEnv(fs.readFileSync(srcConfig, 'utf8'), srcConfig)
+    fs.writeFileSync(configFile, expanded)
     console.log(`[flavor] staged app-config.json from flavors/${name}`)
   }
   const srcThemes = path.join(flavorDir, 'themes')

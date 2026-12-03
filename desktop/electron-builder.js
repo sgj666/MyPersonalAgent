@@ -33,6 +33,12 @@ const fs = require('fs')
 const path = require('path')
 
 const config = require('./package.json').build
+const { applyCosPublish } = require('./scripts/cos-publish-config')
+
+// The update feed is served from Tencent COS. COW_COS_PUBLIC_BASE_URL is
+// required for a release build; without it this drops publish entirely so a
+// local build never bakes a dead feed into app-update.yml.
+applyCosPublish(config)
 
 // PyInstaller output that gets copied into the app at
 // Contents/Resources/backend/cowagent-backend (see extraResources).

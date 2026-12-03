@@ -13,9 +13,9 @@
     "build": "npm run build:renderer && npm run build:main",
     "build:main": "tsc -p tsconfig.main.json",
     "build:renderer": "vite build",
-    "dist": "npm run build && electron-builder",
-    "dist:mac": "npm run build && electron-builder --mac",
-    "dist:win": "npm run build && electron-builder --win",
+    "dist": "npm run build && electron-builder --config electron-builder.js",
+    "dist:mac": "npm run build && electron-builder --config electron-builder.js --mac",
+    "dist:win": "npm run build && electron-builder --config electron-builder.win.js --win",
     "flavor:apply": "node scripts/apply-flavor.mjs",
     "flavor:clear": "node scripts/apply-flavor.mjs --clear",
     "dist:flavor": "node scripts/apply-flavor.mjs $FLAVOR && npm run build && electron-builder && node scripts/apply-flavor.mjs --clear"
@@ -119,10 +119,8 @@
       "uninstallDisplayName": "青禾"
     },
     "publish": {
-      "provider": "github",
-      "owner": "sgj666",
-      "repo": "MyPersonalAgent",
-      "releaseType": "release"
+      "provider": "generic",
+      "url": "${env.COW_COS_PUBLIC_BASE_URL}/desktop/"
     }
   },
   "overrides": {

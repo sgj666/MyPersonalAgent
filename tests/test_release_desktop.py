@@ -1,0 +1,162 @@
+"""Release-manifest invariants for scripts/release_desktop.py.
+
+The publisher must never upload a feed that names a missing file, a stale
+sha512, or an artifact from an unpacked app tree. These tests exercise those
+guards with small synthetic artifacts -- no COS credentials, no real build.
+"""
+
+import base64
+import hashlib
+import importlib.util
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = REPO_ROOT / "scripts" / "release_desktop.py"
+
+spec = importlib.util.spec_from_file_location("release_desktop", SCRIPT)
+release_desktop = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = release_desktop
+spec.loader.exec_module(release_desktop)
+
+
+def _sha512(path: Path) -> str:
+    digest = hashlib.sha512(path.read_bytes()).digest()
+    return base64.b64encode(digest).decode("ascii")
+
+
+def _manifest(version: str, *files: Path, path: Path | None = None) -> dict:
+    entries = [
+        {"url": f.name, "sha512": _sha512(f), "size": f.stat().st_size} for f in files
+    ]
+    data = {"version": version, "files": entries}
+    chosen = path or files[0]
+    data["path"] = chosen.name
+    data["sha512"] = _sha512(chosen)
+    return data
+
+
+def _write(path: Path, payload: bytes = b"x") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(payload)
+    return path
+
+
+def test_prepare_validates_and_merges_mac_arches(tmp_path):
+    root = tmp_path / "artifacts"
+    arm_zip = _write(root / "mac-arm64" / "CowAgent-2.5.11-arm64.zip", b"arm")
+    arm_dmg = _write(root / "mac-arm64" / "CowAgent-2.5.11-arm64.dmg", b"armdmg")
+    intel_zip = _write(root / "mac-x64" / "CowAgent-2.5.11-x64.zip", b"intel")
+    intel_dmg = _write(root / "mac-x64" / "CowAgent-2.5.11-x64.dmg", b"inteldmg")
+    (root / "mac-arm64" / "latest-mac.yml").write_text(
+        yaml.safe_dump(_manifest("2.5.11", arm_zip, arm_dmg)), encoding="utf-8"
+    )
+    (root / "mac-x64" / "latest-mac.yml").write_text(
+        yaml.safe_dump(_manifest("2.5.11", intel_zip, intel_dmg)), encoding="utf-8"
+    )
+    # A leftover installer from a previous version must not be published.
+    stale = _write(root / "mac-arm64" / "CowAgent-2.5.9-arm64.zip", b"old")
+
+    release = release_desktop.prepare_release(
+        [root], "2.5.11", {"mac"}, tmp_path / "stage"
+    )
+
+    assert stale.name not in release.files
+
+    assert release.version == "2.5.11"
+    merged = yaml.safe_load((tmp_path / "stage" / "latest-mac.yml").read_text())
+    urls = {entry["url"] for entry in merged["files"]}
+    assert urls == {p.name for p in (arm_zip, arm_dmg, intel_zip, intel_dmg)}
+    assert release.upload_order[-1] == "latest-mac.yml"
+    assert "latest-mac.yml" not in release.upload_order[:-1]
+
+
+def test_prepare_rejects_sha512_mismatch(tmp_path):
+    root = tmp_path / "release"
+    artifact = _write(root / "CowAgent-Setup-2.5.11-x64.exe", b"payload")
+    data = _manifest("2.5.11", artifact)
+    data["files"][0]["sha512"] = "not-the-real-hash"
+    (root / "latest.yml").write_text(yaml.safe_dump(data), encoding="utf-8")
+
+    with pytest.raises(release_desktop.ReleaseError, match="sha512 mismatch"):
+        release_desktop.prepare_release([root], "2.5.11", {"win"}, tmp_path / "stage")
+
+
+def test_prepare_rejects_version_drift(tmp_path):
+    root = tmp_path / "release"
+    artifact = _write(root / "CowAgent-Setup-2.5.11-x64.exe", b"payload")
+    (root / "latest.yml").write_text(
+        yaml.safe_dump(_manifest("2.5.10", artifact)), encoding="utf-8"
+    )
+
+    with pytest.raises(release_desktop.ReleaseError, match="describes version 2.5.10"):
+        release_desktop.prepare_release([root], "2.5.11", {"win"}, tmp_path / "stage")
+
+
+def test_prepare_rejects_missing_expected_platform(tmp_path):
+    root = tmp_path / "release"
+    artifact = _write(root / "CowAgent-2.5.11-arm64.zip", b"zip")
+    (root / "latest-mac.yml").write_text(
+        yaml.safe_dump(_manifest("2.5.11", artifact)), encoding="utf-8"
+    )
+
+    with pytest.raises(release_desktop.ReleaseError, match="Windows feed"):
+        release_desktop.prepare_release([root], "2.5.11", {"win", "mac"}, tmp_path / "stage")
+
+
+def test_collect_skips_unpacked_app_trees(tmp_path):
+    root = tmp_path / "release"
+    _write(root / "win-unpacked" / "CowAgent.exe")
+    _write(root / "mac-arm64" / "CowAgent.app" / "Contents" / "Resources" / "x.zip")
+    wanted = _write(root / "CowAgent-Setup-2.5.11-x64.exe")
+
+    files, mac_manifests = release_desktop.collect_files([root])
+
+    assert set(files) == {wanted.name}
+    assert mac_manifests == []
+
+
+def test_desktop_publish_config_points_at_cos():
+    import json
+
+    package = json.loads((REPO_ROOT / "desktop" / "package.json").read_text())
+    publish = package["build"]["publish"]
+    assert publish["provider"] == "generic"
+    assert "COW_COS_PUBLIC_BASE_URL" in publish["url"]
+    assert publish["url"].endswith("/desktop/")
+
+    flavor = json.loads(
+        (REPO_ROOT / "desktop" / "flavors" / "teacher-workbench" / "app-config.json").read_text()
+    )
+    feeds = flavor["updateFeedUrl"]
+    assert feeds == ["${COW_COS_PUBLIC_BASE_URL}/desktop/"], feeds
+
+
+def test_cos_target_builds_encoded_key_and_public_url():
+    target = release_desktop.CosTarget(
+        bucket="bucket-1250000000",
+        region="ap-guangzhou",
+        public_base="https://cdn.example.com/",
+        prefix="desktop",
+    )
+    assert target.host == "bucket-1250000000.cos.ap-guangzhou.myqcloud.com"
+    assert target.object_path("CowAgent 1.zip") == "/desktop/CowAgent%201.zip"
+    assert target.public_url("latest.yml") == "https://cdn.example.com/desktop/latest.yml"
+
+
+def test_cos_authorization_covers_sorted_headers():
+    auth = release_desktop.cos_authorization(
+        "AKIDtest",
+        "SECRETtest",
+        "PUT",
+        "/desktop/latest.yml",
+        {"content-type": "application/octet-stream", "host": "bucket.cos.ap-guangzhou.myqcloud.com"},
+        now=1700000000,
+    )
+    assert auth.startswith("q-sign-algorithm=sha1&q-ak=AKIDtest")
+    assert "q-sign-time=1700000000;1700003600" in auth
+    assert "q-header-list=content-type;host" in auth
+    assert "q-url-param-list=&" in auth

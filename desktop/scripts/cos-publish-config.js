@@ -1,0 +1,32 @@
+// Resolve the update-feed publish config for a release build.
+//
+// The desktop installers and their electron-builder manifests (latest.yml,
+// latest-mac.yml and the .blockmap files) live in Tencent COS under the
+// "desktop/" prefix. electron-builder's "generic" provider only WRITES those
+// manifests locally; scripts/release_desktop.py uploads them.
+//
+// The bucket's public origin is environment-specific (a direct COS domain or a
+// CDN in front of it), so it is injected at build time instead of being
+// committed. Without COW_COS_PUBLIC_BASE_URL the publish config is removed:
+// development builds then emit no app-update.yml rather than baking an invalid
+// feed URL into the app.
+const FEED_PREFIX = 'desktop'
+
+function publicBase() {
+  return (process.env.COW_COS_PUBLIC_BASE_URL || '').trim().replace(/\/+$/, '')
+}
+
+function applyCosPublish(config) {
+  const base = publicBase()
+  if (!base) {
+    delete config.publish
+    return config
+  }
+  config.publish = {
+    provider: 'generic',
+    url: `${base}/${FEED_PREFIX}/`,
+  }
+  return config
+}
+
+module.exports = { applyCosPublish, publicBase, FEED_PREFIX }
