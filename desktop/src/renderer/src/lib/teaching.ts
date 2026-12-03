@@ -21,6 +21,9 @@ export const TIMETABLE_KINDS: TimetableKind[] = [
   'duty',
 ]
 
+//: 教研/值班 belong to the teacher, not to a class: no class is picked for them.
+export const CLASSLESS_KINDS: TimetableKind[] = ['research', 'duty']
+
 export const HOMEWORK_KINDS: HomeworkKind[] = [
   'practice',
   'paper',

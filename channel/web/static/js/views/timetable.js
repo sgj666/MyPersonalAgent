@@ -477,7 +477,9 @@ async function twTtSubmit(event) {
     const kind = (document.getElementById('tt-kind') || {}).value || 'regular';
     const mine = !!(document.getElementById('tt-mine') || {}).checked;
     const mode = (document.getElementById('tt-mode') || {}).value || 'fixed';
-    if (!classId) {
+    // 教研/值班 are the teacher's own time: no class to pick.
+    const needsClass = !['research', 'duty'].includes(kind);
+    if (needsClass && !classId) {
         twAcadStatus('tt-dialog-status', t('tw_tt_pick_class'), true);
         return;
     }

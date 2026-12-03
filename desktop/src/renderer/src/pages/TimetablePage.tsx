@@ -5,6 +5,7 @@ import apiClient from '../api/client'
 import { useNavigate } from 'react-router-dom'
 import {
   DEFAULT_PERIODS,
+  CLASSLESS_KINDS,
   TIMETABLE_KINDS,
   WEEKDAYS,
   errorText,
@@ -67,7 +68,12 @@ const CellDialog: React.FC<{
   // §7.1: a slot is mine by default; only mine slots raise a lesson reminder.
   const [mine, setMine] = useState(slot?.mine !== false)
   const [error, setError] = useState('')
-  const dayMode = Boolean(date)
+  // Scope of this edit. Starting from a dated column means the teacher is
+  // looking at one day, so that is the default — but changing the weekly slot
+  // used to be impossible from there, and every edit vanished the next day.
+  // The switch lives in the dialog so "make this permanent" is one click away.
+  const [scope, setScope] = useState<'day' | 'week'>(date ? 'day' : 'week')
+  const dayMode = scope === 'day'
 
   const pickClass = (id: string) => {
     setClassId(id)
@@ -76,10 +82,16 @@ const CellDialog: React.FC<{
     if (!subject.trim()) setSubject(classOf(id)?.subject || '')
   }
 
+  // 教研/值班 are the teacher's own time, not a class's lesson.
+  const needsClass = !CLASSLESS_KINDS.includes(kind)
   const submit = (e: React.FormEvent) => {
     e.preventDefault()
-    if (!classId) {
+    if (needsClass && !classId) {
       setError(t('tw_tt_pick_class'))
+      return
+    }
+    if (dayMode && !date) {
+      setError(t('tw_tt_pick_date'))
       return
     }
     if (dayMode) {
@@ -87,7 +99,7 @@ const CellDialog: React.FC<{
         date,
         period: period.index,
         class_id: classId,
-        subject: subject.trim() || classOf(classId)?.subject || '',
+        subject: subject.trim() || classOf(classId)?.subject || kindLabel(kind),
         kind,
         state: 'changed',
       })
@@ -97,7 +109,7 @@ const CellDialog: React.FC<{
         class_id: classId,
         weekday,
         period: period.index,
-        subject: subject.trim() || classOf(classId)?.subject || '',
+        subject: subject.trim() || classOf(classId)?.subject || kindLabel(kind),
         kind,
         mine,
         // Display-only attribution the editor does not edit: keep it.
@@ -157,17 +169,36 @@ const CellDialog: React.FC<{
       }
     >
       <form id="twb-cell-form" className="twb-form-body" onSubmit={submit}>
-        {dayMode && <p className="twb-hint">{tf('tw_tt_override_hint', { date })}</p>}
         <label className="twb-field">
-          <span>{t('tw_tt_class')}</span>
-          <select className="twb-select" value={classId} onChange={(e) => pickClass(e.target.value)}>
-            {classes.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
+          <span>{t('tw_tt_scope')}</span>
+          <select
+            className="twb-select"
+            value={scope}
+            onChange={(e) => setScope(e.target.value as 'day' | 'week')}
+          >
+            {date && <option value="day">{tf('tw_tt_scope_day', { date })}</option>}
+            <option value="week">{tf('tw_tt_scope_week', { day: t(weekdayLabel(weekday)) })}</option>
           </select>
         </label>
+        {dayMode ? (
+          <p className="twb-hint">{tf('tw_tt_override_hint', { date })}</p>
+        ) : (
+          <p className="twb-hint">{tf('tw_tt_scope_week_hint', { day: t(weekdayLabel(weekday)) })}</p>
+        )}
+        {needsClass ? (
+          <label className="twb-field">
+            <span>{t('tw_tt_class')}</span>
+            <select className="twb-select" value={classId} onChange={(e) => pickClass(e.target.value)}>
+              {classes.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <p className="twb-hint">{t('tw_tt_no_class_hint')}</p>
+        )}
         <div className="twb-field-row">
           <label className="twb-field">
             <span>{t('tw_tt_subject')}</span>
@@ -732,6 +763,10 @@ const TimetablePage: React.FC<TimetablePageProps> = ({ baseUrl }) => {
                                   <button
                                     type="button"
                                     data-tone={tone}
+                                    /* 教研/值班 have no class colour to wear, so the
+                                       kind tints them instead: one glance tells a
+                                       meeting apart from a lesson. */
+                                    data-kind={shownClass ? undefined : slot?.kind || override?.kind}
                                     className={`twb-tt-cell${slot || override ? ' is-filled' : ''}${
                                       override?.state === 'cancelled' ? ' is-cancelled' : ''
                                     }${override ? ' is-override' : ''}${
@@ -756,9 +791,12 @@ const TimetablePage: React.FC<TimetablePageProps> = ({ baseUrl }) => {
                                         <b>{t('tw_tt_cancelled')}</b>
                                         <small>{shownClass?.name || ''}</small>
                                       </>
-                                    ) : shownClass || override ? (
+                                    ) : shownClass || override || slot ? (
                                       <>
-                                        <b>{shownClass?.name || t('tw_tt_unknown_class')}</b>
+                                        <b>
+                                          {shownClass?.name ||
+                                            kindLabel(override?.kind || slot?.kind || 'regular')}
+                                        </b>
                                         <small>
                                           {override?.subject || slot?.subject || shownClass?.subject || ''}
                                           {' · '}

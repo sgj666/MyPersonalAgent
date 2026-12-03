@@ -26,6 +26,7 @@ from agent.tools.subagent.subagent import SubagentTool
 
 # Import the task board tool (no optional dependency)
 from agent.tools.task_board.task_board import TaskBoardTool
+from agent.tools.timetable.timetable import TimetableTool
 
 # Import the video download tool (soft-depends on yt-dlp; reports unavailable
 # instead of failing the import when it is missing)
@@ -167,6 +168,7 @@ __all__ = [
     'SubagentTool',
     'AgentDelegateTool',
     'TaskBoardTool',
+    'TimetableTool',
     'VideoDownloadTool',
     'EnvConfig',
     'SchedulerTool',

@@ -683,6 +683,22 @@
   box-shadow: var(--twb-shadow-sm);
 }
 
+/* Class-less entries (教研/值班) carry no class, so they are tinted by kind. */
+.twb-tt-cell[data-kind='research'] {
+  background: #ffe4d6;
+  border-color: #d98a5f;
+}
+.twb-tt-cell[data-kind='duty'] {
+  background: #e5e7eb;
+  border-color: #9aa3af;
+}
+.twb-tt-cell[data-kind='morning'] { background: #fff3cf; }
+.twb-tt-cell[data-kind='tutor'] { background: #ece6fb; }
+.twb-tt-cell[data-kind='evening'] { background: #e2f0fa; }
+.twb-tt-cell[data-kind='after_school'] { background: #ffe3d3; }
+html.dark .twb-tt-cell[data-kind='research'] { background: #4a2f24; }
+html.dark .twb-tt-cell[data-kind='duty'] { background: #2f3338; }
+
 .twb-tt-cell.is-override {
   border-color: var(--twb-accent);
   background: var(--twb-accent-soft);

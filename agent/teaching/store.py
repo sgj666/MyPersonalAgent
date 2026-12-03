@@ -92,6 +92,10 @@ TIMETABLE_KINDS = (
 )
 OVERRIDE_STATES = ("changed", "cancelled")
 
+#: Timetable entries that are not a class's lesson (教研/值班): the class is
+#: optional for these, and required for everything else.
+CLASSLESS_KINDS = ("research", "duty")
+
 #: Homework types (练习/试卷/预习/项目/订正).
 HOMEWORK_KINDS = ("practice", "paper", "preview", "project", "correction")
 
@@ -514,8 +518,15 @@ def _clean_slots(value, class_ids: set, taken_ids: set) -> List[dict]:
     for index, raw in enumerate(value, 1):
         if not isinstance(raw, dict):
             raise ValueError(f"slots[{index}] must be an object")
-        class_id = _key(raw.get("class_id"), f"slots[{index}].class_id")
-        if class_id not in class_ids:
+        kind = _enum(raw.get("kind") or "regular", f"slots[{index}].kind",
+                     TIMETABLE_KINDS)
+        class_id = _text(raw.get("class_id"))
+        if not class_id:
+            # 教研/值班 is the teacher's own time, not a class's lesson.
+            if kind not in CLASSLESS_KINDS:
+                raise ValueError(
+                    f"slots[{index}].class_id is required for kind {kind!r}")
+        elif class_id not in class_ids:
             raise KeyError(class_id)
         slot_id = _text(raw.get("id"))
         if not slot_id or slot_id in taken:
@@ -533,8 +544,7 @@ def _clean_slots(value, class_ids: set, taken_ids: set) -> List[dict]:
                                  minimum=1),
             "subject": _text_field(raw.get("subject"), f"slots[{index}].subject",
                                    limit=MAX_SUBJECT),
-            "kind": _enum(raw.get("kind") or "regular", f"slots[{index}].kind",
-                          TIMETABLE_KINDS),
+            "kind": kind,
             "mine": mine,
             "teacher": _text_field(raw.get("teacher"),
                                    f"slots[{index}].teacher", limit=MAX_TEACHER),
@@ -551,12 +561,16 @@ def _clean_overrides(value, class_ids: set) -> List[dict]:
     for index, raw in enumerate(value, 1):
         if not isinstance(raw, dict):
             raise ValueError(f"overrides[{index}] must be an object")
-        class_id = _key(raw.get("class_id"), f"overrides[{index}].class_id")
-        if class_id not in class_ids:
-            raise KeyError(class_id)
         kind = raw.get("kind") or "regular"
         if kind not in TIMETABLE_KINDS:
             raise ValueError(f"invalid overrides[{index}].kind: {kind!r}")
+        class_id = _text(raw.get("class_id"))
+        if not class_id:
+            if kind not in CLASSLESS_KINDS:
+                raise ValueError(
+                    f"overrides[{index}].class_id is required for kind {kind!r}")
+        elif class_id not in class_ids:
+            raise KeyError(class_id)
         overrides.append({
             "date": _date_field(raw.get("date"), f"overrides[{index}].date"),
             "period": _int_field(raw.get("period"), f"overrides[{index}].period",
@@ -847,9 +861,11 @@ def _normalize_slot(raw) -> Optional[dict]:
         period = _int_field(raw.get("period"), "period", minimum=1)
     except ValueError:
         return None
-    if not slot_id or not class_id or weekday > 7:
-        return None
     kind = raw.get("kind") if raw.get("kind") in TIMETABLE_KINDS else "regular"
+    if not slot_id or weekday > 7:
+        return None
+    if not class_id and kind not in CLASSLESS_KINDS:
+        return None
     mine = raw.get("mine")
     if not isinstance(mine, bool):
         # Rows written before ownership existed are the teacher's own lessons.
@@ -874,10 +890,10 @@ def _normalize_override(raw) -> Optional[dict]:
         period = _int_field(raw.get("period"), "period", minimum=1)
     except ValueError:
         return None
-    if not class_id:
-        return None
     state = raw.get("state") if raw.get("state") in OVERRIDE_STATES else "changed"
     kind = raw.get("kind") if raw.get("kind") in TIMETABLE_KINDS else "regular"
+    if not class_id and kind not in CLASSLESS_KINDS:
+        return None
     return {
         "date": _text(raw.get("date")),
         "period": period,
