@@ -50,7 +50,10 @@ npm run dist:mac
 npm run dist:win
 ```
 
-Build outputs are placed in the `release/` directory.
+Build outputs are placed in the `release/` directory. Release builds need
+`COW_COS_PUBLIC_BASE_URL` set so the update feed can be baked in; without it the
+build still succeeds but emits no `app-update.yml` / `latest*.yml`. Publishing
+is done by `scripts/release_desktop.py` — see `docs/desktop-release-cos.md`.
 
 ## Architecture
 
@@ -99,41 +102,43 @@ The updater is therefore driven by `resources/app-config.json`, staged from
 | **an array of URLs** | failover list, tried in order (mirror first, direct origin last) |
 | absent | falls back to the upstream CowAgent feed — **never ship this** |
 
-### Feed for users in mainland China
+### Feed origin: Tencent COS
 
-`desktop/flavors/teacher-workbench/app-config.json` ships the failover list:
+`desktop/flavors/teacher-workbench/app-config.json` contains a single feed:
 
 ```
-https://ghfast.top/https://github.com/sgj666/MyPersonalAgent/releases/latest/download/
-https://gh-proxy.com/https://github.com/sgj666/MyPersonalAgent/releases/latest/download/
-https://github.com/sgj666/MyPersonalAgent/releases/latest/download/      <- always works, never delete
+${COW_COS_PUBLIC_BASE_URL}/desktop/
 ```
 
-`updater.ts` walks the list on any check/download failure, and remembers the
-entry that answered (`userData/update-feed.json`), so the next launch starts on a
-healthy mirror. Measured from a mainland connection: direct GitHub ~2.4 MB/s (the
-feed 302s to GitHub's CDN), `ghfast.top` ~2.3 MB/s, `gh-proxy.com` ~65 KB/s —
-hence the order above and the direct URL as the final safety net.
+`apply-flavor.mjs` expands the variable at stage time; a missing value fails the
+build rather than baking a literal `${...}` into the app. The same origin is
+used for electron-builder's generic publish config, so `latest.yml` /
+`latest-mac.yml` and the installers live under one prefix in a public-read COS
+bucket. The repository can therefore be private without changing the feed.
 
-The list is baked into the build, so **changing mirrors requires a new release**.
-That is safe as long as one entry still works (normally the direct GitHub one);
-if every entry dies, installed clients must reinstall manually.
-
-### Publishing a release (this fork's own feed)
+### Publishing a release (COS)
 
 ```bash
-gh workflow run release.yml -f version=2.3.0 -f publish_github=true
+gh workflow run release.yml -f version=2.5.11
 ```
 
-`publish-github` then creates a **normal** (not prerelease, not draft) GitHub
-Release `v2.3.0` holding the installers, `latest.yml` / `latest-mac.yml` and the
-blockmaps — i.e. exactly what `releases/latest/download/` serves.
+`build` produces the installers; `publish-cos` (via `publish-cos.yml`) validates
+the manifests, merges the two per-arch `latest-mac.yml` files, uploads to COS
+and reads everything back anonymously. To re-upload an existing run without
+rebuilding:
+
+```bash
+gh workflow run publish-cos.yml -f run_id=<run_id> -f version=2.5.11
+```
+
+Required repo variables/secrets and local release steps:
+`docs/desktop-release-cos.md`.
 
 Rules:
 
-- Version must be plain semver (`2.3.0`). A pre-release version such as
+- Version must be plain semver (`2.5.11`). A pre-release version such as
   `2.2.2-win-test` makes electron-builder emit `win-test.yml` instead of
-  `latest.yml`, and `releases/latest` skips prereleases entirely.
+  `latest.yml`, which the client never looks for.
 - The version must be **greater** than what clients run, or nothing is offered.
 - `release.yml`'s `publish_r2` job belongs to the upstream product (its R2 bucket
   and D1 registry); this fork refuses to run it unless the repo variable
@@ -141,9 +146,12 @@ Rules:
 
 Known limits for a self-hosted feed:
 
-- **macOS** auto-update needs a Developer ID signature on both the running app
-  and the update; an unsigned mac build cannot install its own updates
-  (Squirrel.Mac refuses it). Windows does not have this requirement.
+- **macOS** is intentionally unsigned and un-notarized. Users open it once via
+  System Settings → Privacy & Security → Open Anyway (or right-click → Open).
+  Squirrel.Mac refuses to install an update whose signature differs from the
+  running app, so mac auto-update is not guaranteed on unsigned builds — users
+  may need to install the new dmg manually. Windows NSIS updates do not have
+  this requirement.
 - `appId` / `productName` are still `com.cowagent.desktop` / `CowAgent`, so this
   build shares an install directory and uninstall entry with upstream CowAgent.
   Change both (plus `app-config.json`'s `appUserModelId`) before shipping both
