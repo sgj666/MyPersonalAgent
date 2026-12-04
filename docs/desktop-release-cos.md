@@ -112,6 +112,11 @@ python3 scripts/release_desktop.py \
 `--stamp-version` 会把版本写进 `desktop/package.json` 和 `cli/VERSION`，
 记得一起提交。
 
+本地 mac 构建默认**不签名**：脚本给 electron-builder 注入
+`CSC_IDENTITY_AUTO_DISCOVERY=false`（与 CI 一致），并清掉继承来的
+`CSC_LINK` / `CSC_KEY_PASSWORD` / `CSC_NAME`，所以机器上装了 Apple 开发者证书也不会
+自动签进包里。要出签名包改走 CI 的签名流程，不要靠本地环境变量。
+
 ### Windows
 
 需要 Windows 机器（electron-builder 不做可靠交叉编译）：

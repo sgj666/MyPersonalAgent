@@ -82,6 +82,16 @@ ARTIFACT_SUFFIXES = (".exe", ".dmg", ".zip")
 BLOCKMAP_SUFFIX = ".blockmap"
 IGNORED_NAMES = {"builder-debug.yml", "builder-effective-config.yaml"}
 
+# macOS installers from this fork are unsigned and un-notarized by design (see
+# docs/desktop-release-cos.md). .github/workflows/release.yml pins the same
+# variable so electron-builder never hunts for a certificate on the runner; a
+# local build otherwise auto-discovers the developer's Apple Development cert
+# and signs the app with it (2.5.11 shipped that way).
+UNSIGNED_MAC_ENV = {"CSC_IDENTITY_AUTO_DISCOVERY": "false"}
+# An explicitly supplied certificate wins over auto-discovery, so drop these
+# from the inherited environment as well.
+MAC_SIGNING_ENV_VARS = ("CSC_LINK", "CSC_KEY_PASSWORD", "CSC_NAME", "CSC_IDENTITY")
+
 
 class ReleaseError(RuntimeError):
     """A release invariant failed; the message is meant for the operator."""
@@ -611,6 +621,23 @@ def run(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> None:
     subprocess.run(cmd, cwd=cwd, env=env, check=True)
 
 
+def builder_env(platform: str) -> dict[str, str] | None:
+    """Environment for the electron-builder invocation.
+
+    macOS: unsigned, matching CI (`UNSIGNED_MAC_ENV`), with any inherited
+    certificate settings removed so a local build cannot be signed.
+    Windows: None, i.e. inherit the process environment; that build signs
+    through the `SIGNTOOL_*` hook in electron-builder.win.js.
+    """
+    if platform != "mac":
+        return None
+    env = os.environ.copy()
+    env.update(UNSIGNED_MAC_ENV)
+    for name in MAC_SIGNING_ENV_VARS:
+        env.pop(name, None)
+    return env
+
+
 def build(platform: str, arches: list[str], version: str | None, stamp: bool) -> None:
     if not _read_env("COW_COS_PUBLIC_BASE_URL"):
         raise ReleaseError(
@@ -642,6 +669,7 @@ def build(platform: str, arches: list[str], version: str | None, stamp: bool) ->
         run(
             ["node", "node_modules/electron-builder/cli.js", *flags, "--config", config, "--publish", "never"],
             DESKTOP_DIR,
+            env=builder_env(platform),
         )
     finally:
         # Never leave a staged flavor in the working tree.

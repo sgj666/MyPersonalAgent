@@ -340,3 +340,54 @@ def test_upload_file_sets_and_signs_public_read_acl(tmp_path, monkeypatch):
     assert "q-header-list=content-type;host;x-cos-acl" in authorization
     assert conn.body == b"payload"
     assert conn.closed is True
+
+
+def _stub_build(monkeypatch, tmp_path, platform: str) -> list[tuple[list[str], dict[str, str] | None]]:
+    """Run build() with every subprocess stubbed, returning (cmd, env) pairs.
+
+    Nothing is built: releases must be reproducible without a desktop toolchain.
+    """
+    calls: list[tuple[list[str], dict[str, str] | None]] = []
+    monkeypatch.setattr(
+        release_desktop, "run", lambda cmd, cwd, env=None: calls.append((cmd, env))
+    )
+    monkeypatch.setattr(
+        release_desktop, "_read_env", lambda *names: "https://cdn.example.com"
+    )
+    monkeypatch.setattr(release_desktop, "BACKEND_DIR", tmp_path / "cowagent-backend")
+    (tmp_path / "cowagent-backend").mkdir()
+    release_desktop.build(platform, ["arm64"], None, stamp=False)
+    return calls
+
+
+def _builder_call(calls):
+    (match,) = [cmd for cmd, _ in calls if "electron-builder/cli.js" in " ".join(cmd)]
+    env = next(env for cmd, env in calls if cmd is match)
+    return match, env
+
+
+def test_mac_build_forces_unsigned(tmp_path, monkeypatch):
+    # A local dev machine often has an Apple Development cert and CSC_* set;
+    # neither may reach electron-builder, or the dmg is signed (2.5.11 was).
+    monkeypatch.setenv("CSC_LINK", "/tmp/developer-id.p12")
+    monkeypatch.setenv("CSC_KEY_PASSWORD", "secret")
+    monkeypatch.setenv("CSC_NAME", "Apple Development: Someone")
+    calls = _stub_build(monkeypatch, tmp_path, "mac")
+
+    cmd, env = _builder_call(calls)
+    assert "--mac" in cmd
+    assert env is not None
+    assert env["CSC_IDENTITY_AUTO_DISCOVERY"] == "false"
+    assert "CSC_LINK" not in env
+    assert "CSC_KEY_PASSWORD" not in env
+    assert "CSC_NAME" not in env
+
+
+def test_win_build_keeps_the_inherited_signature_environment(tmp_path, monkeypatch):
+    calls = _stub_build(monkeypatch, tmp_path, "win")
+
+    cmd, env = _builder_call(calls)
+    assert "--win" in cmd
+    # None means subprocess inherits os.environ; Windows signs via SIGNTOOL_*.
+    assert env is None
+    assert release_desktop.builder_env("win") is None
