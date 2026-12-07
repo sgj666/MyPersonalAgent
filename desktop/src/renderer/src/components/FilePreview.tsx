@@ -5,6 +5,7 @@ import { t } from '../i18n'
 import apiClient from '../api/client'
 import Markdown from './Markdown'
 import { iconFor, colorFor } from '../lib/fileKind'
+import { useArtifactDownload } from '../lib/useArtifactDownload'
 import type { WorkspaceEntry } from '../types'
 
 interface FilePreviewProps {
@@ -82,6 +83,7 @@ const TextPreview: React.FC<{ file: WorkspaceEntry }> = ({ file }) => {
 }
 
 const FilePreview: React.FC<FilePreviewProps> = ({ file, error }) => {
+  const download = useArtifactDownload()
   if (error) {
     return (
       <Centered>
@@ -157,7 +159,9 @@ const FilePreview: React.FC<FilePreviewProps> = ({ file, error }) => {
           <span className="text-content">{file.name}</span>
           <span>{t('ws_no_inline_preview')}</span>
           <button
-            onClick={() => window.open(rawSrc, '_blank')}
+            onClick={() =>
+              void download({ rawUrl: file.raw_url || file.preview_url, absPath: file.abs_path, fileName: file.name })
+            }
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-btn border border-default hover:border-accent hover:text-accent cursor-pointer transition-colors"
           >
             <Download size={13} />

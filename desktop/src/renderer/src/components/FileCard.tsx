@@ -8,6 +8,7 @@ import { useWorkspaceStore } from '../store/workspaceStore'
 import { useSessionStore } from '../store/sessionStore'
 import { focusProduced } from '../store/artifactStore'
 import { iconFor, colorFor, formatSize, kindOf, PREVIEWABLE_KINDS } from '../lib/fileKind'
+import { useArtifactDownload } from '../lib/useArtifactDownload'
 import type { Artifact, ArtifactOrigin } from '../types'
 
 /** Partial artifact: history-rebuilt cards only know the path. */
@@ -25,6 +26,7 @@ const action =
 const FileCard: React.FC<FileCardProps> = ({ meta, turnSeq = null }) => {
   const navigate = useNavigate()
   const preview = useWorkspaceStore((s) => s.preview)
+  const download = useArtifactDownload()
   const kind = meta.kind || kindOf(meta.file_name)
   const Icon = iconFor(kind)
   const canPreview = meta.previewable ?? PREVIEWABLE_KINDS.has(kind)
@@ -50,17 +52,15 @@ const FileCard: React.FC<FileCardProps> = ({ meta, turnSeq = null }) => {
     return { ...meta, abs_path: file.abs_path, raw_url: file.raw_url, preview_url: file.preview_url, size: file.size }
   }
 
-  const download = async (e: React.MouseEvent) => {
+  const downloadFile = async (e: React.MouseEvent) => {
     e.stopPropagation()
-    let url = meta.raw_url
-    if (!url) {
-      try {
-        url = (await resolved()).raw_url
-      } catch {
-        return
-      }
+    let file = meta
+    try {
+      file = await resolved()
+    } catch {
+      /* fall back to what the card already knows */
     }
-    window.open(apiClient.getFileUrl(url!), '_blank')
+    await download({ rawUrl: file.raw_url, absPath: file.abs_path, fileName: file.file_name })
   }
 
   const viewInArtifacts = async (e: React.MouseEvent) => {
@@ -96,7 +96,7 @@ const FileCard: React.FC<FileCardProps> = ({ meta, turnSeq = null }) => {
           </Tooltip>
         )}
         <Tooltip label={t('ws_download')}>
-          <span onClick={download} className={action}>
+          <span onClick={downloadFile} className={action}>
             <Download size={12} />
           </span>
         </Tooltip>

@@ -11,6 +11,7 @@ import FileEditor from './FileEditor'
 import FileTree from './FileTree'
 import Tooltip from './Tooltip'
 import { isEditable } from '../lib/fileKind'
+import { useArtifactDownload } from '../lib/useArtifactDownload'
 import { useWorkspaceStore, WS_MIN_WIDTH } from '../store/workspaceStore'
 import { focusProduced } from '../store/artifactStore'
 import { usePlatform } from '../hooks/usePlatform'
@@ -53,6 +54,7 @@ const WorkspacePanel: React.FC = () => {
   const { isMac } = usePlatform()
   const { open, tab, width, current, previewError, edit, editNotice } = useWorkspaceStore()
   const dismissEditNotice = useWorkspaceStore((s) => s.dismissEditNotice)
+  const download = useArtifactDownload()
   const setTab = useWorkspaceStore((s) => s.setTab)
   const setWidth = useWorkspaceStore((s) => s.setWidth)
   const closePanel = useWorkspaceStore((s) => s.closePanel)
@@ -129,9 +131,13 @@ const WorkspacePanel: React.FC = () => {
     navigate('/artifacts')
   }
 
-  const download = () => {
+  const downloadFile = () => {
     if (!current) return
-    window.open(apiClient.getFileUrl(current.raw_url || current.preview_url || ''), '_blank')
+    void download({
+      rawUrl: current.raw_url || current.preview_url,
+      absPath: current.abs_path,
+      fileName: current.name,
+    })
   }
 
   const copyPath = () => {
@@ -212,7 +218,7 @@ const WorkspacePanel: React.FC = () => {
                     <FolderOpen size={13} />
                   </IconButton>
                 )}
-                <IconButton onClick={download} title={t('ws_download')}>
+                <IconButton onClick={downloadFile} title={t('ws_download')}>
                   <Download size={13} />
                 </IconButton>
                 <IconButton onClick={copyPath} title={t('ws_copy_path')}>

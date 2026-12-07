@@ -13,7 +13,7 @@ import { usePlatform } from '../../hooks/usePlatform'
 import { findAgent, selectMultiAgent, useAgentStore } from '../../store/agentStore'
 import { useMenuStore } from '../../store/menuStore'
 import { useArtifactStore, artName, ART_TITLE_MAX, type ArtifactShown } from '../../store/artifactStore'
-import { downloadArtifact } from './ArtifactCard'
+import { useArtifactDownload } from '../../lib/useArtifactDownload'
 import { dateTime } from './format'
 import type { WorkspaceEntry } from '../../types'
 
@@ -114,6 +114,7 @@ const ArtifactPreview: React.FC<ArtifactPreviewProps> = ({ item, onJump, resizin
   const multiAgent = useAgentStore(selectMultiAgent)
   const adding = useArtifactStore((s) => s.adding)
   const { add, remove, closePreview, flash } = useArtifactStore.getState()
+  const download = useArtifactDownload()
 
   const entry = useMemo<WorkspaceEntry>(
     () => ({
@@ -243,7 +244,7 @@ const ArtifactPreview: React.FC<ArtifactPreviewProps> = ({ item, onJump, resizin
             </HeadButton>
           )}
           {item.exists && (
-            <HeadButton label={t('ws_download')} onClick={() => downloadArtifact(item)}>
+            <HeadButton label={t('ws_download')} onClick={() => void download({ rawUrl: item.raw_url, absPath: item.abs_path, fileName: item.file_name })}>
               <Download size={14} />
             </HeadButton>
           )}

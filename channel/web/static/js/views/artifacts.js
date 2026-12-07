@@ -890,8 +890,7 @@ function _artRunAction(action, item) {
         if (item.exists && item.raw_url) {
             // Ask the server for an attachment: <a download> is not honoured for
             // every MIME type, and a JSON/HTML artifact must not open instead.
-            const sep = item.raw_url.indexOf('?') === -1 ? '?' : '&';
-            wsTriggerDownload(item.raw_url + sep + 'download=1', item.file_name);
+            wsTriggerDownload(item.raw_url, item.file_name);
         }
     } else if (action === 'jump') {
         if (item.can_jump) artJumpToSource(item);

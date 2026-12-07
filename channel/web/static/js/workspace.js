@@ -379,7 +379,7 @@ async function wsRenderPreview(meta, target) {
         <i class="${wsIconClass(kind)}"></i>
         <span class="ws-empty-name">${escapeHtml(name)}</span>
         <span>${escapeHtml(t('ws_no_inline_preview'))}</span>
-        <a href="${escapeHtml(rawUrl)}" download="${escapeHtml(name)}" class="ws-empty-action">
+        <a href="${escapeHtml(wsDownloadUrl(rawUrl))}" download="${escapeHtml(name)}" class="ws-empty-action">
             <i class="fas fa-download"></i><span>${escapeHtml(t('ws_download'))}</span>
         </a>
     </div>`;
@@ -392,12 +392,10 @@ function openPreviewExternally() {
 
 function downloadPreviewFile() {
     if (!wsCurrentFile) return;
-    const a = document.createElement('a');
-    a.href = wsCurrentFile.raw_url || wsCurrentFile.preview_url;
-    a.download = wsCurrentFile.file_name || wsCurrentFile.name || '';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    wsTriggerDownload(
+        wsCurrentFile.raw_url || wsCurrentFile.preview_url,
+        wsCurrentFile.file_name || wsCurrentFile.name || ''
+    );
 }
 
 /** Whether the server can open this machine's file manager for the user. */
@@ -745,9 +743,16 @@ async function wsResolveMeta(meta) {
     return (await wsApi(`/api/workspace/resolve?path=${encodeURIComponent(path)}`)).file;
 }
 
+/** Same file URL, marked as an attachment so the browser saves instead of viewing. */
+function wsDownloadUrl(url) {
+    // Only the file endpoint understands the flag; preview URLs keep their path.
+    if (!url || url.indexOf('/api/file') !== 0) return url;
+    return url + (url.indexOf('?') === -1 ? '?' : '&') + 'download=1';
+}
+
 function wsTriggerDownload(url, name) {
     const a = document.createElement('a');
-    a.href = url;
+    a.href = wsDownloadUrl(url);
     a.download = name || '';
     document.body.appendChild(a);
     a.click();

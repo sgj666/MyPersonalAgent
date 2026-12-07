@@ -8,6 +8,7 @@ import { markdownToHtml } from '../../components/Markdown'
 import { iconFor, colorFor } from '../../lib/fileKind'
 import { findAgent } from '../../store/agentStore'
 import { artName, type ArtifactShown } from '../../store/artifactStore'
+import { useArtifactDownload } from '../../lib/useArtifactDownload'
 import { cardTime, extOf } from './format'
 
 const TEXT_KINDS = new Set(['markdown', 'code', 'text', 'csv'])
@@ -33,10 +34,6 @@ function useNear(ref: React.RefObject<Element>): boolean {
     return watch(el, () => setNear(true))
   }, [watch, ref, near])
   return near
-}
-
-export function downloadArtifact(item: ArtifactShown) {
-  if (item.exists && item.raw_url) window.open(apiClient.getFileUrl(item.raw_url), '_blank')
 }
 
 /** The thumbnail is drawn once the card is near the viewport, over a placeholder that shows through until it has loaded. */
@@ -157,6 +154,7 @@ interface ArtifactCardProps {
 const ArtifactCard: React.FC<ArtifactCardProps> = ({ item, selected, showOwner, onSelect, onPin, onJump }) => {
   const name = artName(item)
   const KindIcon = iconFor(item.kind)
+  const download = useArtifactDownload()
   const agent = showOwner ? findAgent(item.agent_id) : undefined
   const tool = (label: string, onClick: () => void, children: React.ReactNode, extra = '') => (
     <Tooltip label={label} placement="bottom">
@@ -197,7 +195,12 @@ const ArtifactCard: React.FC<ArtifactCardProps> = ({ item, selected, showOwner, 
             ` art-tool-pin${item.pinned_at ? ' is-active' : ''}`
           )}
           {item.can_jump && tool(t('artifacts_jump'), () => onJump(item), <MessageSquare size={13} />)}
-          {item.exists && tool(t('ws_download'), () => downloadArtifact(item), <Download size={13} />)}
+          {item.exists &&
+            tool(
+              t('ws_download'),
+              () => void download({ rawUrl: item.raw_url, absPath: item.abs_path, fileName: item.file_name }),
+              <Download size={13} />
+            )}
         </div>
       </div>
       <div className="art-card-name" title={item.rel_path || name}>
