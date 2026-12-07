@@ -42,6 +42,15 @@
                                     <form id="teach-form-plan" class="tw-form" data-tool="plan" role="tabpanel" aria-labelledby="teaching-tab-plan"
                                           onsubmit="twTeachSubmit('plan', event)" oninput="twTeachRefreshPreview()">
                                         <h2 data-i18n="tw_tool_plan">教案生成</h2>
+                                        <label class="tw-field">
+                                            <span data-i18n="tw_f_output_type">输出类型</span>
+                                            <select id="teach-plan-output-type" name="output_type" class="tw-select">
+                                                <option value="teaching_design" selected>教学设计</option>
+                                                <option value="lesson_talk">说课稿</option>
+                                                <option value="open_class">公开课全案</option>
+                                                <option value="review_advice">评课建议</option>
+                                            </select>
+                                        </label>
                                         <div class="tw-field-row">
                                             <label class="tw-field">
                                                 <span data-i18n="tw_f_stage">学段</span>

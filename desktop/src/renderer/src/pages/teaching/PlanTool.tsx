@@ -14,7 +14,7 @@ import { DEMO_OUTLINE, DEMO_PLAN_MD } from '../../components/teaching/demoData'
 import { UnitPicker } from '../../components/teaching/MaterialPicker'
 import { errorText, shortWhen } from '../../lib/teaching'
 import { newId, parseOutline, slugify, type OutlineRow } from './drafts'
-import { LESSON_TYPES, planDraftPrompt, planOutlinePrompt, STAGES, type PlanParams, KB } from './prompts'
+import { LESSON_TYPES, PLAN_OUTPUT_TYPES, planDraftPrompt, planOutlinePrompt, STAGES, type PlanParams, KB } from './prompts'
 import { useTeachingSource } from './source'
 import { useLoad } from './useLoad'
 import { useSkillRun } from './useSkillRun'
@@ -37,6 +37,7 @@ const PlanTool: React.FC = () => {
     unit: params.get('unit') || '',
     lesson_type: LESSON_TYPES[1],
     hours: '1',
+    output_type: PLAN_OUTPUT_TYPES[0].id as string,
   })
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [outline, setOutline] = useState<OutlineRow[]>([])
@@ -185,6 +186,15 @@ const PlanTool: React.FC = () => {
 
   const bar = (
     <>
+      <BarField label={t('twt_output_type')}>
+        <select className="twb-select twt-input" value={meta.output_type} onChange={set('output_type')}>
+          {PLAN_OUTPUT_TYPES.map((item, i) => (
+            <option key={item.id} value={item.id}>
+              {t(`twt_output_${i}`)}
+            </option>
+          ))}
+        </select>
+      </BarField>
       <BarField label={t('tw_f_stage')}>
         <select className="twb-select twt-input" value={meta.stage} onChange={set('stage')}>
           {STAGES.map((value, i) => (

@@ -1,0 +1,43 @@
+# master-teacher 来源说明
+
+本目录改编自 **liqinling1994-cloud/master-teacher**（「名师问问」，作者 秦岭）。
+
+| 项目 | 值 |
+|---|---|
+| 仓库 | https://github.com/liqinling1994-cloud/master-teacher |
+| 版本 | v5.4.0（`39dbfdee740b7130c746a09c7a064df894a90587`，2026-09-10） |
+| 许可证 | MIT（见同目录 `LICENSE`，Copyright (c) 2026 秦岭） |
+| 引入日期 | 2026-12-07 |
+| 目录体积 | `references/` 60 个文件，约 748KB |
+
+## 拷入了什么
+
+- `references/`：上游 `skills/master-teacher/references/` 原样拷贝，未改内容。
+  - `curriculum/` 15 份课标（义教 9 科 + 高中 6 科）
+  - `masters/` 26 张深度名师卡片
+  - `index/` 总目录、反向索引与 13 份学科索引
+  - `fusion_engine.md`、两个模板、1 份示例
+- `LICENSE`：上游 MIT 许可证原文。
+
+## 改了什么
+
+`SKILL.md` 重写为工作台版本，只保留离线可用的部分：
+
+- 去掉联网动态检索、Word（.docx）生成与其 Node 工具链，改为纯 Markdown；
+- 输出类型收敛为工作台接入的四种（教学设计 / 说课稿 / 公开课全案 / 评课建议）；
+- 新增渐进读取硬预算（§6）与缺失信息追问规则（§3）；
+- 路径改为工作台落盘约定 `knowledge/教案/`。
+- 方法论、课标数据本身未改写。
+
+## 需要复核的许可证问题
+
+上游 `skills/master-teacher/SKILL.md` 的 frontmatter 写的是 `license: Proprietary`，
+正文含「版权作品@黑皮小秦」；而仓库根 `LICENSE` 是 MIT，`manifest.json` 与
+`skills/master-teacher/tools/package.json` 也都声明 `"license": "MIT"`。
+本目录按仓库 `LICENSE` 采用 MIT，并在 frontmatter 标注 `license: MIT`。
+**上架或对外分发前请法务确认这个矛盾**；若上游主张专有许可，本目录需移出或另行授权。
+
+## 数据可信度
+
+名师卡片与课标摘要是上游的人工整理稿，不是官方原文。卡片的「主张 / 课例」用于
+教研参考，引用前需核对原始著作；高中课标文件已由上游标注「引用前可对照原文核校」。

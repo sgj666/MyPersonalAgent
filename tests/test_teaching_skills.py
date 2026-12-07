@@ -35,6 +35,12 @@ REQUIRED_TEXT = {
     "homework-summary": ["weak_points", "summary"],
     "teaching-advice": ["facts", "actions"],
     "teaching-plan": ["weeks", "artifacts/教学工具/plan/"],
+    "master-teacher": [
+        "references/index/_catalog.md",
+        "references/curriculum/",
+        "references/masters/",
+        "knowledge/教案/",
+    ],
     "close-reading-page": ["websites/"],
     "word-dictation": ["artifacts/教学工具/dictation/", "words", "senses", "meaning", "example"],
 }
@@ -44,6 +50,9 @@ REQUIRED_TEXT = {
 FORBIDDEN_TEXT = {
     "courseware-ppt": ["from agent.tools.pptx import build_deck", "build_deck("],
     "homework-card": ["html2canvas"],
+    # The workbench runs offline and renders its own files: no live retrieval,
+    # no Node docx pipeline.
+    "master-teacher": ["动态检索", "docx", "WebSearch"],
 }
 
 

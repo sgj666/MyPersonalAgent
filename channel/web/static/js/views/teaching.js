@@ -9,6 +9,38 @@
 const TW_TEACH_TOOLS = ['plan', 'courseware', 'card', 'advice', 'schedule'];
 const TW_TEACH_FALLBACK = '未填写';
 
+/* The four master-teacher deliverables the plan form can ask for. The ids are
+   the form values; the rest is copied verbatim into the prompt so the skill
+   reads only the index, the curriculum file and the matching master card.
+   agent/teaching/master_teacher.py owns the same table, and the teaching tests
+   compare the two. */
+const TW_PLAN_OUTPUT_TYPES = {
+    teaching_design: {
+        label: '教学设计',
+        section: '完整教学设计',
+        method: '以「名师匹配 → 主张落地」为主线：按 references/index/_catalog.md 与学科索引选 1–2 位名师，把其策略写进教学过程的设计意图。',
+        curriculum: '「核心素养」与「课程内容」的内容要求，教学目标逐条对应课标条目。',
+    },
+    lesson_talk: {
+        label: '说课稿',
+        section: '说课稿',
+        method: '用名师主张解释教学选择：说教材、说学情、说教法、说过程各段都要落到所选名师的方法上，不写教学法综述。',
+        curriculum: '「课程性质（与理念）」与「核心素养」，作为说教材、说学情与说目标的依据。',
+    },
+    open_class: {
+        label: '公开课全案',
+        section: '公开课全案',
+        method: '优先 references/masters/ 下的 ★★★ 深度卡片（没有则用学科索引 ★★），按 references/fusion_engine.md 把课标与名师做法合成亮点设计。',
+        curriculum: '「核心素养」「教学建议」与「评价建议」，评价量表从评价建议拆出可观察的表现水平。',
+    },
+    review_advice: {
+        label: '评课建议',
+        section: '评课建议',
+        method: '以 references/masters/课程论/崔允漷.md 的课堂观察框架为评课主线，再对照学科索引里的名师主张给替代策略。',
+        curriculum: '「教学建议」与「评价建议」，每条亮点、问题与改进建议都落到具体条目。',
+    },
+};
+
 let twTeachTool = 'plan';
 
 function twTeachStatus(text, isError) {
@@ -89,21 +121,26 @@ function twTeachBuildPrompt(tool) {
     const values = twTeachValues(tool);
     const v = key => twTeachValue(values, key);
     if (tool === 'plan') {
+        const type = TW_PLAN_OUTPUT_TYPES[values.output_type] || TW_PLAN_OUTPUT_TYPES.teaching_design;
+        const subject = values.subject || '';
+        const subjectDir = subject || '<学科>';
+        const hours = values.hours ? `${values.hours} 课时` : TW_TEACH_FALLBACK;
         return [
-            '请生成一份教案（Markdown 输出）。',
+            `请使用 skill「master-teacher」生成${type.label}（Markdown），结构、篇幅与自检按该技能第 2 节的「${type.section}」。`,
+            `输出类型：${type.label}`,
             `学段：${v('stage')}`,
             `学科：${v('subject')}`,
             `教材版本：${v('book')}`,
             `单元 / 课题：${v('unit')}`,
             `课型：${v('lesson_type')}`,
-            `课时：${v('hours')} 课时`,
+            `课时：${hours}`,
             `教学目标：${v('goal')}`,
             '',
-            '要求：',
-            '1. 按「教学目标 / 教学重难点 / 教学准备 / 教学过程（分环节并标注时间）/ 板书设计 / 作业布置 / 课后反思」组织。',
-            '2. 教学过程写出教师活动、学生活动和设计意图。',
-            '3. 语言面向教师，可直接照着上课；引用教材内容请注明出处。',
-            '4. 生成后保存到知识库的「教案」分类。',
+            `方法论：${type.method}`,
+            `课标：references/curriculum/${subjectDir}.md 的${type.curriculum}（高中学科先看同目录的「高中${subjectDir}.md」，没有再退回本文件）`,
+            `按需读取：先读 SKILL.md，再按它的两级检索读 references/index/_catalog.md 与 references/index/${subjectDir}.md；不要一次加载全部课标与索引。`,
+            '信息不全：缺失项按 SKILL.md 第 3 节追问（最多 2–3 个问题），不要编造；能推断的按默认值并在开头说明假设。',
+            '离线：不要联网检索；资料不足时按 SKILL.md 第 7 节标注来源等级。',
         ].join('\n');
     }
     if (tool === 'courseware') {
