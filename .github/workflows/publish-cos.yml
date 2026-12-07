@@ -1,8 +1,11 @@
 name: Publish Desktop to COS
 
-# Publishes a finished Release Desktop run to Tencent COS: the installers,
-# latest.yml / latest-mac.yml and blockmaps become the live electron-updater
-# feed under <COW_COS_PUBLIC_BASE_URL>/desktop/.
+# Publishes the macOS assets of a finished Release Desktop run to Tencent COS:
+# the dmg/zip, latest-mac.yml and blockmaps become the live macOS update feed
+# under <COW_COS_PUBLIC_BASE_URL>/desktop/.
+#
+# Windows is NOT published here: it goes to this repo's GitHub Releases
+# (publish-existing.yml), which is the feed Windows builds are pointed at.
 #
 # Two callers:
 #   - release.yml (workflow_call) right after the build, and
@@ -81,10 +84,11 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p artifacts
-          # Every matrix leg, flattened below by scripts/release_desktop.py. The
-          # script rejects duplicate artifact names, so a partial or doubly
-          # uploaded run cannot silently overwrite a file.
-          gh run download "$RUN_ID" -D artifacts
+          # Only the mac leg: Windows publishes to GitHub Releases and would
+          # otherwise be uploaded to COS too. Flattened below by
+          # scripts/release_desktop.py, which rejects duplicate artifact names,
+          # so a partial or doubly uploaded run cannot silently overwrite a file.
+          gh run download "$RUN_ID" -D artifacts -n cowagent-mac-arm64
           find artifacts -maxdepth 2 -type f | sort
 
       # Validates every manifest against the real files (a single arm64
@@ -102,4 +106,4 @@ jobs:
           python scripts/release_desktop.py \
             --dir artifacts \
             --version "${{ inputs.version }}" \
-            --expect win,mac
+            --expect mac

@@ -52,6 +52,13 @@ const ENV_DEFAULTS = {
 // origin) as ${ENV_NAME}. They are expanded here, at stage time. Explicit
 // environment wins; otherwise the fork default above is used. Anything else is
 // a hard error: staging a literal ${...} would bake a dead feed into the app.
+//
+// COW_UPDATE_FEED_URL overrides the staged `updateFeedUrl` outright. Windows and
+// macOS publish to different feeds (GitHub Releases vs COS), so release.yml sets
+// this per build leg; without it the flavor's own ${COW_COS_PUBLIC_BASE_URL}
+// value is used, which is what mac needs.
+const UPDATE_FEED_OVERRIDE = (process.env.COW_UPDATE_FEED_URL || '').trim()
+
 function expandEnv(text, src) {
   return text.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (match, name) => {
     const value = process.env[name] || ENV_DEFAULTS[name]
@@ -74,7 +81,20 @@ function apply(name) {
   if (fs.existsSync(srcConfig)) {
     fs.mkdirSync(resourcesDir, { recursive: true })
     const expanded = expandEnv(fs.readFileSync(srcConfig, 'utf8'), srcConfig)
-    fs.writeFileSync(configFile, expanded)
+    if (!UPDATE_FEED_OVERRIDE) {
+      fs.writeFileSync(configFile, expanded)
+    } else {
+      if (!/^https:\/\//i.test(UPDATE_FEED_OVERRIDE)) {
+        console.error(`[flavor] COW_UPDATE_FEED_URL must be an https URL, got: ${UPDATE_FEED_OVERRIDE}`)
+        process.exit(1)
+      }
+      // Trailing slash keeps electron-updater's URL join unambiguous
+      // (it appends the manifest / installer file name).
+      const config = JSON.parse(expanded)
+      config.updateFeedUrl = [UPDATE_FEED_OVERRIDE.replace(/\/+$/, '') + '/']
+      fs.writeFileSync(configFile, JSON.stringify(config, null, 2) + '\n')
+      console.log(`[flavor] updateFeedUrl overridden to ${config.updateFeedUrl[0]}`)
+    }
     console.log(`[flavor] staged app-config.json from flavors/${name}`)
   }
   const srcThemes = path.join(flavorDir, 'themes')

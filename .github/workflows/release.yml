@@ -1,34 +1,42 @@
 name: Release Desktop
 
-# Builds the desktop client for macOS (arm64) and Windows (x64) and
-# publishes the installers + update manifests to Tencent COS. The app's update
-# feed is the public COS prefix <COW_COS_PUBLIC_BASE_URL>/desktop/, so this
-# workflow and the repo can stay private without affecting updates.
+# Builds the desktop client for macOS (arm64) and Windows (x64).
+#
+# The two platforms publish to DIFFERENT update feeds:
+#   - Windows -> GitHub Releases of this repo (publish-existing.yml). The feed is
+#     https://github.com/<repo>/releases/latest/download/, so the repo must stay
+#     PUBLIC; on a private repo every installed client's update check 403s.
+#   - macOS   -> Tencent COS (publish-cos.yml), the public prefix
+#     <COW_COS_PUBLIC_BASE_URL>/desktop/. The mac build is unsigned, so updates
+#     are not guaranteed; users reinstall the dmg.
 #
 # macOS is unsigned and un-notarized (CSC_IDENTITY_AUTO_DISCOVERY=false): no
 # Apple Developer certificate or notary step. Users open the app via
 # System Settings -> Privacy & Security -> Open Anyway on first launch; see
 # docs/desktop-release-cos.md.
 #
-# The publish job refuses to run without the Tencent Cloud AK/SK, so a missing
-# credential fails the run instead of reporting a green no-op. Bucket, region
-# and public origin default to this fork's deployment.
+# Each publish job needs: build, so a failed platform build publishes nothing.
+# The COS job refuses to run without the Tencent Cloud AK/SK; a missing
+# credential fails the run instead of reporting a green no-op.
 #
-# Manual only: run via workflow_dispatch. Tag pushes do NOT trigger a build, so
-# cutting a release tag never rebuilds installers or overwrites COS.
+# Manual only: run via workflow_dispatch. Tag pushes do NOT trigger a build.
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to stamp (plain semver, e.g. 2.5.11). Used for package.json, cli/VERSION and the COS feed."
+        description: "Version to stamp (plain semver, e.g. 2.5.11). Used for package.json, cli/VERSION and both update feeds."
         type: string
         default: "0.0.0-dev"
       publish_r2:
         description: "Upload installers to R2 + register in D1 (needs Cloudflare secrets)"
         type: boolean
         default: false
+      publish_github:
+        description: "Publish the Windows installer + latest.yml to the GitHub Release (the Windows update feed)"
+        type: boolean
+        default: true
       publish_cos:
-        description: "Upload installers + latest*.yml to Tencent COS (the update feed)"
+        description: "Upload macOS installers + latest-mac.yml to Tencent COS (the macOS update feed)"
         type: boolean
         default: true
 
@@ -189,16 +197,23 @@ jobs:
       # resources/app-config.json into the package, which is what pins the
       # updater to OUR feed instead of falling back to the upstream one — an
       # update from the upstream feed would replace this build's frontend and
-      # bundled skills with upstream's. Keep the flavor's updateFeedUrl in sync
-      # with wherever this fork publishes its own releases.
+      # bundled skills with upstream's.
+      #
+      # The two platforms have different feeds, so the win leg overrides the
+      # staged updateFeedUrl; mac keeps the flavor's COS value.
       - name: Stage product flavor
         working-directory: desktop
         shell: bash
         env:
-          # Baked into resources/app-config.json's updateFeedUrl. The flavor
-          # fails the build when it is missing rather than shipping a dead feed.
+          # Baked into resources/app-config.json's updateFeedUrl on the mac leg.
           COW_COS_PUBLIC_BASE_URL: ${{ vars.COW_COS_PUBLIC_BASE_URL }}
-        run: node scripts/apply-flavor.mjs teacher-workbench
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.platform }}" = "win" ]; then
+            # Windows updates come from the GitHub Release this job publishes.
+            export COW_UPDATE_FEED_URL="https://github.com/sgj666/MyPersonalAgent/releases/latest/download/"
+          fi
+          node scripts/apply-flavor.mjs teacher-workbench
 
       # Compile renderer + main in its OWN step, alone, so the npm.cmd batch
       # wrapper (see the note on the build step below) can't take out anything
@@ -243,8 +258,8 @@ jobs:
           # fail. Users get the standard Gatekeeper "Open Anyway" path (see
           # docs/desktop-release-cos.md).
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
-          # The COS public origin is baked into app-update.yml and the flavor's
-          # updateFeedUrl at build time.
+          # The COS public origin is baked into the mac app-update.yml at build
+          # time. The win config ignores it (GitHub provider).
           COW_COS_PUBLIC_BASE_URL: ${{ vars.COW_COS_PUBLIC_BASE_URL }}
           # Windows code signing via the signing CLI. Credentials are
           # secrets; SIGNTOOL_PATH was exported by the download step above.
@@ -255,10 +270,11 @@ jobs:
           SIGNTOOL_CERT_CODE: ${{ secrets.SIGNTOOL_CERT_CODE }}
           COW_SIGN_DRY_RUN: ${{ vars.COW_SIGN_DRY_RUN }}
         run: |
-          # Never let electron-builder upload: the generic COS provider only
-          # writes latest*.yml locally, and scripts/release_desktop.py performs
-          # the upload in the publish-cos job. `--publish never` still emits the
-          # manifests.
+          # Never let electron-builder upload (a stray `--publish always` in CI
+          # would push a partial release straight from a build leg). Each
+          # platform's manifest is written locally and uploaded by its own
+          # publish job: publish-existing.yml (win, GitHub Release) or
+          # publish-cos.yml (mac, COS). `--publish never` still emits them.
           #
           # CONFIG PER PLATFORM: each platform loads its OWN dynamic config.
           #   mac -> electron-builder.js     (injects mac.binaries for signing)
@@ -445,16 +461,45 @@ jobs:
           echo "==> D1 statements:"; cat d1.sql
           npx --yes wrangler@latest d1 execute cow-desktop --remote --file d1.sql
 
-  # Publish the installers + update manifests to Tencent COS. The upload logic
-  # (and the ability to re-publish an existing run) lives in publish-cos.yml.
-  # electron-updater reads latest.yml / latest-mac.yml from the public COS
-  # prefix, so the repo can be private.
+  # Publish the Windows installer + latest.yml to this repo's GitHub Release.
+  # That release IS the Windows update feed
+  # (releases/latest/download/), so the repository must stay public.
+  # The upload logic (and re-publishing an existing run) lives in
+  # publish-existing.yml; that job downloads only the win artifact.
+  #
+  # needs: build gates on the whole matrix (macOS too). That is intentional:
+  # a release cut from a partially failed run would ship a version the other
+  # platform never produced.
   #
   # Version must be plain semver (2.3.0, not 2.2.2-win-test): a prerelease makes
   # electron-builder emit "<tag>.yml" instead of "latest.yml", and clients look
-  # for the literal latest*.yml name.
+  # for the literal latest.yml name.
+  publish-github:
+    name: Publish Windows to GitHub Release (update feed)
+    needs: build
+    permissions:
+      contents: write
+      actions: read
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.event.inputs.publish_github == 'true'
+    uses: ./.github/workflows/publish-existing.yml
+    secrets: inherit
+    with:
+      run_id: ${{ github.run_id }}
+      version: ${{ inputs.version }}
+
+  # Publish the macOS installers + latest-mac.yml to Tencent COS. The upload
+  # logic (and the ability to re-publish an existing run) lives in
+  # publish-cos.yml; that job downloads only the mac artifact.
+  # electron-updater reads latest-mac.yml from the public COS prefix, so the repo
+  # could be private for mac — but Windows needs it public anyway.
+  #
+  # Version must be plain semver (2.3.0, not 2.2.2-win-test): a prerelease makes
+  # electron-builder emit "<tag>.yml" instead of "latest-mac.yml", and clients
+  # look for the literal latest-mac.yml name.
   publish-cos:
-    name: Publish to Tencent COS (update feed)
+    name: Publish to Tencent COS (macOS update feed)
     needs: build
     permissions:
       contents: read

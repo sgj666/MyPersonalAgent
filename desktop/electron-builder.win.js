@@ -26,12 +26,24 @@ const fs = require('fs')
 const path = require('path')
 
 const config = require('./package.json').build
-const { applyCosPublish } = require('./scripts/cos-publish-config')
 
-// The update feed is served from Tencent COS. COW_COS_PUBLIC_BASE_URL is
-// required for a release build; without it this drops publish entirely so a
-// local build never bakes a dead feed into app-update.yml.
-applyCosPublish(config)
+// Windows updates come from this repo's GitHub Release: the release carries the
+// NSIS installer, its blockmap and latest.yml, which is exactly what
+// electron-updater's generic feed resolves under /releases/latest/download/.
+// `releaseType: release` makes electron-builder target a normal (non-draft)
+// release. publish-existing.yml does the upload in CI; every build here runs
+// with `--publish never`, which still emits app-update.yml + latest.yml locally.
+// The repository must stay PUBLIC: anonymous update checks against a private
+// repo get 404/403, so installed clients would stop updating.
+//
+// macOS is the opposite: it stays on the COS generic feed (electron-builder.js).
+// The two configs never share publish settings.
+config.publish = {
+  provider: 'github',
+  owner: 'sgj666',
+  repo: 'MyPersonalAgent',
+  releaseType: 'release',
+}
 
 // Absolute path to the signing CLI on the runner. Injected by CI so this file
 // never hardcodes a download URL. e.g. C:\signtool\signtool.exe

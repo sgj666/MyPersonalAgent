@@ -1,9 +1,17 @@
-# 桌面发版与自动更新（腾讯云 COS）
+# 桌面发版与自动更新（Windows → GitHub Release，macOS → 腾讯云 COS）
 
-Windows / macOS 安装包和 electron-updater 清单不再走 GitHub Releases，而是放在腾讯云
-COS 的公开读前缀里。仓库转私库不影响发版和自动更新。
+两个平台走不同的更新源：
 
-## 布局
+| 平台 | 更新源 | 发布 job | 备注 |
+|---|---|---|---|
+| Windows | GitHub Release 的 `latest.yml` | `publish-existing.yml` | 仓库必须保持**公开**；转私库后匿名升级会 403 |
+| macOS | COS `<COW_COS_PUBLIC_BASE_URL>/desktop/` 的 `latest-mac.yml` | `publish-cos.yml` | 未签名、不公证，自动更新不保证，手动装 dmg |
+
+Windows 读 `https://github.com/sgj666/MyPersonalAgent/releases/latest/download/`
+（`desktop/electron-builder.win.js` 的 publish 是 `provider: github`）。
+macOS 读 COS 的 generic 前缀（`desktop/electron-builder.js` 仍是 `applyCosPublish`）。
+
+## COS 布局（macOS）
 
 本 fork 的默认部署：
 
@@ -17,24 +25,38 @@ feed URL：https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/
 对象布局：
 
 ```
-https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/latest.yml        Windows 清单
-https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/latest-mac.yml    macOS 清单（当前仅 arm64）
-https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/CowAgent-Setup-<ver>-x64.exe
-https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/CowAgent-<ver>-arm64.{dmg,zip}
+https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/latest-mac.yml             macOS 清单（当前仅 arm64）
+https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/CowAgent-<ver>-arm64.dmg   手动安装
+https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/CowAgent-<ver>-arm64.zip   自动更新用
 https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/*.blockmap
 ```
 
 `desktop/package.json` 的 publish 是 `generic`，URL 为
-`${env.COW_COS_PUBLIC_BASE_URL}/desktop/`；`electron-builder.js` /
-`electron-builder.win.js` 在环境变量未设置时使用上面的默认域名，所以最终
-`publish.url` 与客户端实际请求的都是
-`https://agent-1544885328.cos.ap-beijing.myqcloud.com/desktop/`。
+`${env.COW_COS_PUBLIC_BASE_URL}/desktop/`；但 mac 构建真正生效的是
+`electron-builder.js` 调 `applyCosPublish`，环境变量未设置时用上面的默认域名。
 electron-builder 只生成本地清单，上传由 `scripts/release_desktop.py` 做：它用标准库
-实现 COS 签名，不依赖 coscmd / 腾讯云 CLI。
+实现 COS 签名，不依赖 coscmd / 腾讯云 CLI。Windows 构建走
+`electron-builder.win.js`，publish 是 `provider: github`，与 COS 无关。
+
+## GitHub Release 布局（Windows）
+
+```
+tag：v<ver>
+资产：CowAgent-Setup-<ver>-x64.exe
+      CowAgent-Setup-<ver>-x64.exe.blockmap
+      latest.yml
+```
+
+`publish-existing.yml` 只下载 `cowagent-win-x64` 这个构建产物，校验 `latest.yml`
+里的 version 等于发版版本、且引用了实际的 exe 文件名，然后 `gh release
+create/edit --latest`。electron-updater 匿名 GET
+`releases/latest/download/latest.yml` 即可升级。
 
 客户端侧：`desktop/flavors/teacher-workbench/app-config.json` 的 `updateFeedUrl`
-也是 `${COW_COS_PUBLIC_BASE_URL}/desktop/`，由 `apply-flavor.mjs` 在打包时展开；
-环境变量优先，未设置则用默认域名。
+模板是 `${COW_COS_PUBLIC_BASE_URL}/desktop/`，由 `apply-flavor.mjs` 在打包时展开；
+`release.yml` 的 Windows 构建腿额外设 `COW_UPDATE_FEED_URL`，把它覆盖成
+`https://github.com/sgj666/MyPersonalAgent/releases/latest/download/`。
+所以 mac 的 app-config 指向 COS，Windows 的指向 GitHub Release。
 
 ## 需要配置的值
 
@@ -51,7 +73,7 @@ electron-builder 只生成本地清单，上传由 `scripts/release_desktop.py` 
 
 这三个仓库变量（Settings → Variables）可以不建；要换桶/换 CDN 时再设置覆盖。
 
-仓库 Secrets（**必须配置，目前只差这两个**）：
+仓库 Secrets（**mac 的 COS 上传必须配置；Windows 只用内置 `GITHUB_TOKEN`**）：
 
 | Secret | 说明 |
 | --- | --- |
@@ -77,16 +99,29 @@ gh workflow run release.yml -f version=2.5.11
 
 1. `build` 矩阵打 macOS arm64（macos-15）和 Windows x64（windows-latest）各一份包；
    macOS x64 已不再构建。macOS 强制 `CSC_IDENTITY_AUTO_DISCOVERY=false`：不签名、不公证。
-2. `publish-cos` 调 `publish-cos.yml`：下载本次 run 的全部产物 → 校验 `latest*.yml`
-   里的文件名 / sha512 / size → 校验单架构 arm64 的 `latest-mac.yml`（若有历史多架构
-   清单则合并）→ 先传安装包和 blockmap、最后传清单 → 匿名回读清单逐字节比对、
-   HEAD 校验产物大小。
-3. 桶/地域/域名有内置默认值；`TENCENTCLOUD_SECRET_ID` / `TENCENTCLOUD_SECRET_KEY`
-   任一缺失时 job 直接失败（不会绿着什么都不传）。
+   两个构建腿都跑 `--publish never`，只在本地生成清单。
+2. `publish-github`（`needs: build`，input `publish_github` 默认 true）调
+   `publish-existing.yml`：下载 `cowagent-win-x64` → 校验 `latest.yml` 版本/exe 名 →
+   建或更新 `v<version>` release 并标记 latest。这一步就是 Windows 的更新源。
+3. `publish-cos`（`needs: build`，input `publish_cos` 默认 true）调 `publish-cos.yml`：
+   只下载 `cowagent-mac-arm64` → 校验 `latest-mac.yml` 里的文件名 / sha512 / size →
+   先传安装包和 blockmap、最后传清单 → 匿名回读清单逐字节比对、HEAD 校验产物大小。
+4. 版本必须是纯 semver（`2.5.11`，不能是 `2.5.11-test`）：预发布版本会让
+   electron-builder 生成 `<tag>.yml` 而不是客户端要找的 `latest.yml` /
+   `latest-mac.yml`，release 的 tag 也会对不上。
+5. 两个发布 job 都挂 `needs: build`：任一平台构建失败（含另一个平台）就都不发，
+   避免出现只发了一半的版本。
+6. 桶/地域/域名有内置默认值；`TENCENTCLOUD_SECRET_ID` / `TENCENTCLOUD_SECRET_KEY`
+   任一缺失时 COS job 直接失败（不会绿着什么都不传）。Windows 只需仓库公开，
+   `GITHUB_TOKEN` 由 workflow 提供。
 
-只重传已构建好的 run（构建成功但上传失败时）：
+只重发已构建好的 run（构建成功但上传失败时）：
 
 ```bash
+# Windows → GitHub Release
+gh workflow run publish-existing.yml -f run_id=<run_id> -f version=2.5.11
+
+# macOS → COS
 gh workflow run publish-cos.yml -f run_id=<run_id> -f version=2.5.11
 ```
 
@@ -119,16 +154,18 @@ python3 scripts/release_desktop.py \
 
 ### Windows
 
-需要 Windows 机器（electron-builder 不做可靠交叉编译）：
+**正式发布只走 CI**（`release.yml` → `publish-existing.yml` → GitHub Release）。
+`release_desktop.py` 的 COS 上传仍然只认 mac：
 
 ```powershell
-$env:TENCENTCLOUD_SECRET_ID="..."
-$env:TENCENTCLOUD_SECRET_KEY="..."
-python scripts\release_desktop.py --version 2.5.11 --stamp-version --build win --expect win
+# 本地打包自测：显式 --no-upload，产物留在 desktop/release/
+python scripts\release_desktop.py --build win --no-upload
 ```
 
-（`--build` 负责 `npm run build` + electron-builder；`--stamp-version` 改版本；
-不带 `--no-upload` 就会上传。Windows 的代码签名仍走原来的 `SIGNTOOL_*` 配置。）
+本地带 COS 凭据跑 `--build win` 会把 Windows 产物传到 COS，但**那不是** Windows
+的更新源（客户端读 GitHub Release），只会制造一个没人读的副本。
+`--stamp-version` 会改 `desktop/package.json` / `cli/VERSION`，正式版本的版本号
+由 `release.yml` 在 CI 里统一写。Windows 的代码签名仍走 `SIGNTOOL_*` 配置。
 
 ### 只校验、不上传
 
@@ -158,9 +195,15 @@ xattr -dr com.apple.quarantine /Applications/CowAgent.app
 
 ## 回滚
 
-COS 是静态对象：把上一版 `latest*.yml` 重新上传到 `desktop/` 即可让客户端回退到上一版
-（`allowDowngrade=false`，已升级的客户端不会自动降级；新检查会按清单版本判断）。
-删除当前清单会让检查更新失败，不要这么做。
+macOS（COS 静态对象）：把上一版 `latest-mac.yml` 重新上传到 `desktop/` 即可让检查
+更新回到上一版（`allowDowngrade=false`，已升级的客户端不会自动降级；新检查按清单
+版本判断）。删除当前清单会让检查更新失败，不要这么做。
+
+Windows（GitHub Release）：用**上一版**的 `run_id` + version 重跑
+`gh workflow run publish-existing.yml -f run_id=<旧run> -f version=<旧版本>`，
+它会把 `v<旧版本>` 重新 `--latest`；`releases/latest/download/latest.yml` 随
+`--latest` 切换，客户端下一次检查就按旧清单走。不要直接删当前 release 的
+`latest.yml`。
 
 ## 已知待办
 
@@ -168,4 +211,9 @@ COS 是静态对象：把上一版 `latest*.yml` 重新上传到 `desktop/` 即�
   也没有 coscmd、cos-python-sdk 或腾讯云 CLI，因此**尚未做真机上传验证**。
   配好上面两个 Secret 后跑一次 `publish-cos.yml`（或本地带 AK/SK 跑
   `scripts/release_desktop.py`）即可完成首次验证。
-- `publish-existing.yml`（GitHub Release 旧路径）暂未删除，等仓库转私库后由 owner 决定。
+- Windows 的自动升级依赖仓库**保持公开**。一旦转私库，
+  `releases/latest/download/latest.yml` 对匿名请求返回 404/403，已安装客户端会停止
+  升级（不是崩溃）；届时要么把仓库改回公开，要么把 Windows 也迁到 COS
+  （`cos-publish-config.js` + `publish-cos.yml` 改回 `--expect win,mac`）。
+- `electron-builder.win.js` 的 GitHub publish 写死了 `owner: sgj666` /
+  `repo: MyPersonalAgent`；仓库改名或转移要给同步改。
