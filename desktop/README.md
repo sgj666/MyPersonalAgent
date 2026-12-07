@@ -50,10 +50,11 @@ npm run dist:mac
 npm run dist:win
 ```
 
-Build outputs are placed in the `release/` directory. Release builds need
-`COW_COS_PUBLIC_BASE_URL` set so the update feed can be baked in; without it the
-build still succeeds but emits no `app-update.yml` / `latest*.yml`. Publishing
-is done by `scripts/release_desktop.py` — see `docs/desktop-release-cos.md`.
+Build outputs are placed in the `release/` directory. Both platforms publish to
+this repo's GitHub Releases (`provider: github` in `package.json` and both
+builder configs), so a build always emits `app-update.yml` / `latest*.yml` with
+no environment variable. Uploading is done by
+`.github/workflows/publish-existing.yml` — see `docs/desktop-release.md`.
 
 ## Architecture
 
@@ -102,37 +103,38 @@ The updater is therefore driven by `resources/app-config.json`, staged from
 | **an array of URLs** | failover list, tried in order (mirror first, direct origin last) |
 | absent | falls back to the upstream CowAgent feed — **never ship this** |
 
-### Feed origin: Tencent COS
+### Feed origin: GitHub Releases
 
 `desktop/flavors/teacher-workbench/app-config.json` contains a single feed:
 
 ```
-${COW_COS_PUBLIC_BASE_URL}/desktop/
+https://github.com/sgj666/MyPersonalAgent/releases/latest/download/
 ```
 
-`apply-flavor.mjs` expands the variable at stage time; a missing value fails the
-build rather than baking a literal `${...}` into the app. The same origin is
-used for electron-builder's generic publish config, so `latest.yml` /
-`latest-mac.yml` and the installers live under one prefix in a public-read COS
-bucket. The repository can therefore be private without changing the feed.
+`apply-flavor.mjs` stages it as `resources/app-config.json` verbatim
+(`COW_UPDATE_FEED_URL` can override it for a test build). The same URL is used
+for electron-builder's publish config, so `latest.yml`, `latest-mac.yml` and the
+installers live in one GitHub Release. The repository must stay **public**:
+electron-updater fetches the manifests anonymously.
 
-### Publishing a release (COS)
+### Publishing a release (GitHub Release)
 
 ```bash
 gh workflow run release.yml -f version=2.5.11
 ```
 
-`build` produces the installers (macOS arm64 + Windows x64); `publish-cos`
-(via `publish-cos.yml`) validates the manifests, merges extra per-arch
-`latest-mac.yml` files if present, uploads to COS and reads everything back
-anonymously. To re-upload an existing run without rebuilding:
+`build` produces the installers (macOS arm64 + Windows x64); `publish-release`
+(via `publish-existing.yml`) downloads both artifacts, validates the manifests,
+merges the mac feed (single arch today), and creates/updates the `v<version>`
+release. To re-publish an existing run without rebuilding:
 
 ```bash
-gh workflow run publish-cos.yml -f run_id=<run_id> -f version=2.5.11
+gh workflow run publish-existing.yml -f run_id=<run_id> -f version=2.5.11
 ```
 
-Required repo variables/secrets and local release steps:
-`docs/desktop-release-cos.md`.
+macOS builds are unsigned, so Squirrel.Mac refuses automatic updates; mac users
+install the new dmg by hand. Local release steps and the COS shutdown note:
+`docs/desktop-release.md`.
 
 Rules:
 

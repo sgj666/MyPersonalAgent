@@ -1,17 +1,25 @@
-name: Publish Windows Release From Build
+name: Publish Desktop Release From Build
 
-# Publishes the Windows update feed: a normal GitHub Release holding the NSIS
-# installer, its blockmap and electron-builder's latest.yml. That release is
-# exactly what https://github.com/<repo>/releases/latest/download/ serves, which
-# is the feed Windows builds are pointed at (desktop/electron-builder.win.js).
+# Publishes the update feed for BOTH platforms as one normal GitHub Release on
+# this repo:
+#   - Windows: CowAgent-Setup-<ver>-x64.exe, its .blockmap, latest.yml
+#   - macOS:   CowAgent-<ver>-arm64.dmg (manual install),
+#              CowAgent-<ver>-arm64.zip (Squirrel.Mac download) + blockmap,
+#              latest-mac.yml (single merged feed)
 #
-# The repository must stay PUBLIC. electron-updater fetches the manifest
-# anonymously at startup; on a private repo that request is a 404/403 and every
-# installed client silently stops updating.
+# https://github.com/<repo>/releases/latest/download/ is exactly the feed both
+# builds are pointed at — desktop/electron-builder.js and
+# desktop/electron-builder.win.js both use provider: github. The repository must
+# stay PUBLIC: electron-updater fetches the manifest anonymously at startup; on
+# a private repo that request is a 404/403 and every installed client silently
+# stops updating.
 #
-# macOS is NOT published here: it is unsigned and lives on the COS generic feed
-# (publish-cos.yml). Squirrel.Mac refuses updates whose signature differs from
-# the running app, so a GitHub-hosted mac asset would be a broken download.
+# macOS builds are unsigned (release.yml sets CSC_IDENTITY_AUTO_DISCOVERY=false),
+# so Squirrel.Mac refuses the downloaded update: the update's signature does not
+# match the running app. The dmg/zip/latest-mac.yml are still published so mac
+# users install the new version by hand from the dmg, the feed stays complete,
+# and a future signed build needs no packaging change. See
+# docs/desktop-release.md.
 #
 # Two callers:
 #   - release.yml (workflow_call) right after the build, and
@@ -43,10 +51,23 @@ permissions:
 
 jobs:
   publish:
-    name: Publish GitHub Release (Windows update feed)
+    name: Publish GitHub Release (update feed)
     runs-on: ubuntu-latest
     steps:
-      - name: Download the Windows installer
+      # Needed for scripts/release_desktop.py's manifest helpers (merge +
+      # sha512/size validation); the release itself is created with gh.
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install manifest parser
+        run: python -m pip install --quiet 'PyYAML>=6.0'
+
+      - name: Download the platform artifacts
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -54,65 +75,131 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          # Only the win leg: mac assets belong to COS, and downloading them here
-          # would just waste time (the dmg is ~200MB).
+          # One artifact per build matrix leg. A missing leg must fail the
+          # release rather than publish a version one platform never produced.
           gh run download "${{ inputs.run_id }}" -D dist -n cowagent-win-x64
+          gh run download "${{ inputs.run_id }}" -D dist -n cowagent-mac-arm64
           find dist -type f | sort
 
       - name: Stage assets
         shell: bash
         run: |
           set -euo pipefail
-          out=dist/assets
-          mkdir -p "$out"
-          # Windows is published whether or not the installer is signed: NSIS
-          # updates do not require a signature (SmartScreen warns on first
-          # install only). Flatten whatever nesting gh used.
-          find dist -mindepth 1 -type f \
-            \( -name '*.exe' -o -name '*.blockmap' -o -name 'latest.yml' \) \
-            -exec cp {} "$out/" \;
-          ls -l "$out"
+          assets=stage/assets
+          mac_manifests=stage/manifests/mac
+          mkdir -p "$assets" "$mac_manifests"
+          # Flatten installers out of gh's nesting. Flattening hides collisions:
+          # two artifacts carrying the same installer name would silently
+          # overwrite each other. Refuse instead of guessing.
+          dupes="$(find dist -type f \( -name '*.exe' -o -name '*.dmg' -o -name '*.zip' -o -name '*.blockmap' \) \
+            -exec basename {} \; | sort | uniq -d)"
+          if [ -n "$dupes" ]; then
+            echo "::error::more than one artifact contains: $dupes"
+            exit 1
+          fi
+          find dist -type f \
+            \( -name '*.exe' -o -name '*.dmg' -o -name '*.zip' -o -name '*.blockmap' \) \
+            -exec cp {} "$assets/" \;
+          # Windows manifest is published as-is; mac manifests are merged below.
+          find dist -type f -name 'latest.yml' -exec cp {} "$assets/" \;
+          # One feed per mac build leg. Today that is a single arm64 leg; two
+          # would collide on the same file name, so refuse instead of silently
+          # publishing whichever copy landed last.
+          mac_count="$(find dist -type f -name 'latest-mac*.yml' | wc -l)"
+          if [ "$mac_count" -gt 1 ]; then
+            echo "::error::more than one latest-mac.yml in the artifacts ($mac_count)"
+            exit 1
+          fi
+          find dist -type f -name 'latest-mac*.yml' -exec cp {} "$mac_manifests/" \;
+          ls -l "$assets" "$mac_manifests"
 
-          # The release tag is derived from this input, so a manifest stamped
-          # with another version would advertise a version that does not exist.
-          awk -v v="${{ inputs.version }}" '
-            $1 == "version:" { gsub(/[\047"]/, "", $2); if ($2 != v) { print "latest.yml version " $2 " != " v > "/dev/stderr"; exit 1 } }
-          ' "$out/latest.yml"
-          exe="$(find "$out" -maxdepth 1 -type f -name '*.exe' | head -n1)"
-          [ -n "$exe" ] || { echo "::error::no installer in the win artifact"; exit 1; }
-          grep -qF "$(basename "$exe")" "$out/latest.yml" \
-            || { echo "::error::latest.yml does not reference $(basename "$exe")"; exit 1; }
+      # Single-arch mac today (arm64): merge_mac_manifests is a pass-through
+      # that still normalizes the top-level path to the zip the client
+      # downloads. If a future matrix builds more arches, each per-arch feed is
+      # merged here into the one latest-mac.yml clients read.
+      - name: Merge and verify manifests
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, "scripts")
+          import release_desktop as rd
+
+          version = os.environ["VERSION"]
+          assets = Path("stage/assets")
+
+          mac_sources = sorted(Path("stage/manifests/mac").glob("latest-mac*.yml"))
+          if not mac_sources:
+              sys.exit("::error::the mac artifact has no latest-mac.yml")
+          merged = rd.merge_mac_manifests([rd.load_manifest(p) for p in mac_sources])
+          mac_feed = assets / "latest-mac.yml"
+          rd.write_manifest(merged, mac_feed)
+
+          files = {p.name: p for p in assets.iterdir() if p.is_file()}
+          rd.validate_manifest(merged, mac_feed, files, version)
+
+          zips = sorted(name for name in files if name.endswith(".zip"))
+          dmgs = sorted(name for name in files if name.endswith(".dmg"))
+          if not zips:
+              sys.exit("::error::the mac artifact has no zip (the update payload)")
+          if not dmgs:
+              sys.exit("::error::the mac artifact has no dmg (manual install)")
+          if merged.get("path") not in zips:
+              sys.exit(f"::error::latest-mac.yml path {merged.get('path')!r} is not a published zip")
+
+          win_feed = assets / "latest.yml"
+          if not win_feed.is_file():
+              sys.exit("::error::the win artifact has no latest.yml")
+          win = rd.load_manifest(win_feed)
+          rd.validate_manifest(win, win_feed, files, version)
+
+          exes = sorted(name for name in files if name.endswith(".exe"))
+          if not exes:
+              sys.exit("::error::the win artifact has no installer")
+          if win.get("path") not in exes:
+              sys.exit(f"::error::latest.yml path {win.get('path')!r} is not a published exe")
+
+          print("ok — release assets:", sorted(files))
+          PY
 
       - name: Create or update the release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # No checkout here, so gh cannot infer the repo from a local clone.
+          # No local clone is used for uploading, so gh cannot infer the repo.
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           tag="v${VERSION}"
           mapfile -t files < <(
-            find dist/assets -maxdepth 1 -type f \
-              \( -name '*.exe' -o -name '*.exe.blockmap' -o -name 'latest.yml' \) \
+            find stage/assets -maxdepth 1 -type f \
+              \( -name '*.exe' -o -name '*.exe.blockmap' \
+                 -o -name '*.dmg' -o -name '*.zip' -o -name '*.zip.blockmap' \
+                 -o -name 'latest.yml' -o -name 'latest-mac.yml' \) \
               -not -name 'builder-debug.yml' -not -name '*.yml.blockmap' | sort
           )
-          # The updater needs the installer and the feed file it looks up. Refuse
-          # a half release. No pipes in the check: `grep -q` closing early would
-          # trip pipefail.
-          required=('.exe' 'latest.yml')
+          # The updaters need the installers and the feed file they look up.
+          # Refuse a half release. No pipes in the check: grep -q closing early
+          # would trip pipefail.
+          required=('.exe' '.dmg' '.zip' 'latest.yml' 'latest-mac.yml')
           for need in "${required[@]}"; do
             found=""
             for f in "${files[@]}"; do
               case "$f" in *"${need}") found=1 ;; esac
             done
             if [ -z "$found" ]; then
-              echo "::error::missing ${need} in the artifacts — not publishing"
+              echo "::error::missing ${need} in the staged assets — not publishing"
               exit 1
             fi
           done
-          notes="教师工作台 (teacher workbench) ${tag}. 已安装的 Windows 客户端从这个 release 的 latest.yml 自动更新；macOS 安装包在 COS（见 docs/desktop-release-cos.md）。"
+          notes="教师工作台 (teacher workbench) ${tag}。Windows 客户端从这个 release 的 latest.yml 自动更新；macOS 安装包未签名，Squirrel.Mac 会拒绝自动安装更新，mac 用户请手动下载 dmg 安装（见 docs/desktop-release.md）。"
           printf 'assets:\n'; printf '  %s\n' "${files[@]}"
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "${files[@]}" --clobber
@@ -124,4 +211,4 @@ jobs:
               --notes "$notes" \
               --latest
           fi
-          echo "::notice::published $tag — Windows feed: https://github.com/${{ github.repository }}/releases/latest/download/"
+          echo "::notice::published $tag — update feed: https://github.com/${{ github.repository }}/releases/latest/download/"

@@ -1,18 +1,17 @@
-// Resolve the update-feed publish config for the macOS release build.
+// DORMANT — no build path imports this any more.
 //
-// Only electron-builder.js (mac) uses this now. Windows publishes to GitHub
-// Releases (electron-builder.win.js); its latest.yml never goes to COS.
+// The desktop release moved to GitHub Releases for BOTH platforms
+// (desktop/electron-builder.js + electron-builder.win.js set
+// `provider: github`). Tencent COS is no longer a publish target: the account
+// went into arrears and every COS request now answers 451
+// UnavailableForLegalReasons. publish-cos.yml and the COS upload half of
+// scripts/release_desktop.py are kept for a possible future migration, but
+// nothing in release.yml calls them.
 //
-// The mac installers and manifests (latest-mac.yml, the dmg/zip and the
-// .blockmap files) live in Tencent COS under the "desktop/" prefix.
-// electron-builder's "generic" provider only WRITES those manifests locally;
-// scripts/release_desktop.py uploads them.
-//
-// The bucket's public origin is environment-specific (a direct COS domain or a
-// CDN in front of it), so it is injected at build time instead of being
-// committed. Without COW_COS_PUBLIC_BASE_URL the publish config is removed:
-// development builds then emit no app-update.yml rather than baking an invalid
-// feed URL into the app.
+// Original purpose: resolve the update-feed publish config for the macOS
+// release build (generic provider over a public COS prefix). Kept so a future
+// re-enable has a starting point; do NOT import it without revisiting the
+// arrears note above.
 const FEED_PREFIX = 'desktop'
 
 // Deployment default for this fork; COW_COS_PUBLIC_BASE_URL overrides it.

@@ -9,6 +9,8 @@ import base64
 import hashlib
 import importlib.util
 import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -135,20 +137,72 @@ def test_collect_skips_unpacked_app_trees(tmp_path):
     assert mac_manifests == []
 
 
-def test_desktop_publish_config_points_at_cos():
+GITHUB_FEED = "https://github.com/sgj666/MyPersonalAgent/releases/latest/download/"
+
+
+def test_desktop_publish_config_points_at_github_release():
     import json
 
     package = json.loads((REPO_ROOT / "desktop" / "package.json").read_text())
     publish = package["build"]["publish"]
-    assert publish["provider"] == "generic"
-    assert "COW_COS_PUBLIC_BASE_URL" in publish["url"]
-    assert publish["url"].endswith("/desktop/")
+    assert publish["provider"] == "github"
+    assert (publish["owner"], publish["repo"]) == ("sgj666", "MyPersonalAgent")
+    assert publish["releaseType"] == "release"
+
+    # Both builders must publish to the same GitHub feed; no COS origin may
+    # survive in the mac config or in the flavor staging path.
+    for relative in ("electron-builder.js", "electron-builder.win.js"):
+        js = (REPO_ROOT / "desktop" / relative).read_text()
+        assert "provider: 'github'" in js, relative
+        assert "cos-publish-config" not in js, relative
+        assert "myqcloud" not in js, relative
 
     flavor = json.loads(
         (REPO_ROOT / "desktop" / "flavors" / "teacher-workbench" / "app-config.json").read_text()
     )
-    feeds = flavor["updateFeedUrl"]
-    assert feeds == ["${COW_COS_PUBLIC_BASE_URL}/desktop/"], feeds
+    assert flavor["updateFeedUrl"] == [GITHUB_FEED]
+
+    flavor_js = (REPO_ROOT / "desktop" / "scripts" / "apply-flavor.mjs").read_text()
+    assert "myqcloud" not in flavor_js
+    assert "COW_COS_PUBLIC_BASE_URL" not in flavor_js
+
+
+def test_release_workflows_publish_both_platforms_to_github():
+    release = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text()
+    # The COS job is gone; the only publisher is publish-existing.yml.
+    assert "publish-cos" not in release
+    assert "publish_cos" not in release
+    assert "publish-existing.yml" in release
+    assert "cowagent-mac-arm64" not in release  # staging lives in the publisher
+
+    publish = (REPO_ROOT / ".github" / "workflows" / "publish-existing.yml").read_text()
+    assert "cowagent-win-x64" in publish
+    assert "cowagent-mac-arm64" in publish
+    # Mac assets: dmg for manual install, zip for Squirrel.Mac, merged feed.
+    assert "*.dmg" in publish
+    assert "*.zip" in publish
+    assert "merge_mac_manifests" in publish
+    assert "latest-mac.yml" in publish
+    # Unsinged mac: the release notes must say installs are manual.
+    assert "未签名" in publish
+
+
+def test_builder_and_flavor_scripts_parse():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    for relative in (
+        "desktop/electron-builder.js",
+        "desktop/electron-builder.win.js",
+        "desktop/scripts/apply-flavor.mjs",
+        "desktop/scripts/cos-publish-config.js",
+    ):
+        result = subprocess.run(
+            [node, "--check", str(REPO_ROOT / relative)],
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, f"{relative}: {result.stderr}"
 
 
 def test_cos_target_uses_fork_defaults(monkeypatch):
@@ -170,10 +224,11 @@ def test_cos_target_uses_fork_defaults(monkeypatch):
     )
     assert os.environ.get("COW_COS_BUCKET") is None  # default, not env mutation
 
-    # The JS build path must bake the same origin into app-update.yml.
-    for relative in ("scripts/cos-publish-config.js", "scripts/apply-flavor.mjs"):
-        js = (REPO_ROOT / "desktop" / relative).read_text()
-        assert "https://agent-1544885328.cos.ap-beijing.myqcloud.com" in js
+    # Only the dormant COS helper still knows the origin; no live build path
+    # (electron-builder.js, apply-flavor.mjs) may bake it in.
+    js = (REPO_ROOT / "desktop" / "scripts" / "cos-publish-config.js").read_text()
+    assert "DORMANT" in js
+    assert "https://agent-1544885328.cos.ap-beijing.myqcloud.com" in js
 
 
 def test_cos_target_env_overrides_defaults(monkeypatch):

@@ -18,10 +18,11 @@ CowAgent 的教师场景分支。一个 Python 应用（`app.py` + `channel/web`
 发布与坑（Docker Hub 被墙、uid 999、双挂载、nginx 1.24、备案拦截、产物绝对路径等）：
 见 skill `workbench-deploy`（`~/.agents/skills/workbench-deploy/SKILL.md`），发布入口 `scripts/deploy_remote.sh`。
 
-桌面安装包与自动更新：**Windows → GitHub Release**（`publish-existing.yml`，
-仓库须保持公开，转私库后匿名升级会 403）；**mac → 腾讯云 COS generic**
-（`publish-cos.yml`，未签名、手动装 dmg）。见 `docs/desktop-release-cos.md`，
-本地发版脚本 `scripts/release_desktop.py`。
+桌面安装包与自动更新：**Windows 和 macOS 都发到 GitHub Release**（同一个
+`v<ver>` release，`publish-existing.yml` 一次发 exe + dmg/zip + `latest*.yml`）；
+仓库须保持公开，转私库后匿名升级会 403。mac 未签名，Squirrel.Mac 会拒绝自动更新，
+用户只能手动下 dmg。见 `docs/desktop-release.md`，本地发版脚本
+`scripts/release_desktop.py`。COS 渠道已停用（账号欠费，全部 451）。
 
 ## 验证
 

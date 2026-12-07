@@ -1,5 +1,11 @@
-name: Publish Desktop to COS
+name: Publish Desktop to COS (DORMANT)
 
+# DORMANT / DISABLED — do not rely on this. Both platforms now publish to
+# this repo's GitHub Releases via publish-existing.yml, and release.yml no
+# longer calls this workflow. Tencent COS is in arrears: every GET/PUT under
+# the bucket answers 451 UnavailableForLegalReasons. Kept only for a possible
+# future migration; running it today fails on the first upload.
+#
 # Publishes the macOS assets of a finished Release Desktop run to Tencent COS:
 # the dmg/zip, latest-mac.yml and blockmaps become the live macOS update feed
 # under <COW_COS_PUBLIC_BASE_URL>/desktop/.
@@ -7,10 +13,8 @@ name: Publish Desktop to COS
 # Windows is NOT published here: it goes to this repo's GitHub Releases
 # (publish-existing.yml), which is the feed Windows builds are pointed at.
 #
-# Two callers:
-#   - release.yml (workflow_call) right after the build, and
-#   - workflow_dispatch, to re-publish an existing run's artifacts without
-#     rebuilding (e.g. when only the upload failed).
+# Manual dispatch only: release.yml does NOT call this any more (the
+# workflow_call trigger is kept so a hand-edited caller still works).
 #
 # Unlike a GitHub Release, COS is a static public-read feed, so the repository
 # can be private. Bucket, region and public origin default to this fork's

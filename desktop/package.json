@@ -121,8 +121,10 @@
       "uninstallDisplayName": "青禾"
     },
     "publish": {
-      "provider": "generic",
-      "url": "${env.COW_COS_PUBLIC_BASE_URL}/desktop/"
+      "provider": "github",
+      "owner": "sgj666",
+      "repo": "MyPersonalAgent",
+      "releaseType": "release"
     }
   },
   "overrides": {

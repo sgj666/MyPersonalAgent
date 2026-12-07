@@ -1,7 +1,15 @@
 #!/usr/bin/env python3
-"""Build, validate and publish the desktop installers to Tencent COS.
+"""Build and validate the desktop installers; optionally publish them to COS.
 
-The desktop update feed is a set of static objects in a public-read COS bucket:
+DORMANT: the desktop release now publishes to this repo's GitHub Releases
+(publish-existing.yml, provider github for both platforms). The COS upload half
+below is kept for a possible future migration only — the Tencent Cloud account
+is in arrears and every COS request returns 451, so nothing in CI calls it.
+The build/validate half (prepare_release, validate_manifest,
+merge_mac_manifests) is still used by the release workflows.
+
+The COS feed, when it was live, was a set of static objects in a public-read
+bucket:
 
     <COW_COS_PUBLIC_BASE_URL>/desktop/latest.yml        Windows feed
     <COW_COS_PUBLIC_BASE_URL>/desktop/latest-mac.yml    macOS feed
@@ -83,7 +91,7 @@ BLOCKMAP_SUFFIX = ".blockmap"
 IGNORED_NAMES = {"builder-debug.yml", "builder-effective-config.yaml"}
 
 # macOS installers from this fork are unsigned and un-notarized by design (see
-# docs/desktop-release-cos.md). .github/workflows/release.yml pins the same
+# docs/desktop-release.md). .github/workflows/release.yml pins the same
 # variable so electron-builder never hunts for a certificate on the runner; a
 # local build otherwise auto-discovers the developer's Apple Development cert
 # and signs the app with it (2.5.11 shipped that way).
@@ -639,11 +647,6 @@ def builder_env(platform: str) -> dict[str, str] | None:
 
 
 def build(platform: str, arches: list[str], version: str | None, stamp: bool) -> None:
-    if not _read_env("COW_COS_PUBLIC_BASE_URL"):
-        raise ReleaseError(
-            "COW_COS_PUBLIC_BASE_URL is required for a release build: it is baked "
-            "into the app's update feed and its app-update.yml."
-        )
     if not BACKEND_DIR.is_dir():
         raise ReleaseError(
             f"packaged backend not found at {BACKEND_DIR}. Build it first "

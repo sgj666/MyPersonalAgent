@@ -1,5 +1,5 @@
 {
   "updateFeedUrl": [
-    "${COW_COS_PUBLIC_BASE_URL}/desktop/"
+    "https://github.com/sgj666/MyPersonalAgent/releases/latest/download/"
   ]
 }

@@ -33,13 +33,25 @@ const fs = require('fs')
 const path = require('path')
 
 const config = require('./package.json').build
-const { applyCosPublish } = require('./scripts/cos-publish-config')
 
-// macOS keeps the COS update feed (generic provider). Windows does NOT use this
-// file — electron-builder.win.js publishes to GitHub Releases instead.
-// COW_COS_PUBLIC_BASE_URL overrides the fork default; without one this drops
-// publish entirely so a local build never bakes a dead feed into app-update.yml.
-applyCosPublish(config)
+// Both platforms update from this repo's GitHub Release:
+//   https://github.com/sgj666/MyPersonalAgent/releases/latest/download/
+// The release carries latest-mac.yml plus the dmg (manual install) and zip
+// (Squirrel.Mac download), uploaded by publish-existing.yml. `--publish never`
+// (CI and local script) still emits app-update.yml + latest-mac.yml locally.
+// The repository must stay PUBLIC: anonymous update checks against a private
+// repo get 404/403, so installed clients would stop updating.
+//
+// macOS builds are UNSIGNED (CSC_IDENTITY_AUTO_DISCOVERY=false), so
+// Squirrel.Mac rejects the downloaded update and users must install the dmg by
+// hand; the manifest is published anyway so the feed is complete and a future
+// signed build needs no packaging change.
+config.publish = {
+  provider: 'github',
+  owner: 'sgj666',
+  repo: 'MyPersonalAgent',
+  releaseType: 'release',
+}
 
 // PyInstaller output that gets copied into the app at
 // Contents/Resources/backend/cowagent-backend (see extraResources).
@@ -90,6 +102,15 @@ if (process.platform === 'darwin') {
   // the signed dmg. The dmg is code-signed and hardened-runtime enabled here,
   // so it only needs the notarization ticket stapled afterwards.
   config.mac = { ...config.mac, binaries, notarize: false }
+}
+
+// Offline builds: electron-builder otherwise downloads the Electron zip from
+// GitHub, which is unreachable from some networks. Point COW_ELECTRON_DIST at an
+// unpacked dist (usually node_modules/electron/dist) to reuse what npm already
+// fetched.
+if (process.env.COW_ELECTRON_DIST) {
+  config.electronDist = process.env.COW_ELECTRON_DIST
+  console.log(`[electron-builder.js] electronDist=${config.electronDist}`)
 }
 
 module.exports = config

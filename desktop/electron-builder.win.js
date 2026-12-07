@@ -36,8 +36,8 @@ const config = require('./package.json').build
 // The repository must stay PUBLIC: anonymous update checks against a private
 // repo get 404/403, so installed clients would stop updating.
 //
-// macOS is the opposite: it stays on the COS generic feed (electron-builder.js).
-// The two configs never share publish settings.
+// macOS uses the SAME feed and the same provider (electron-builder.js). The two
+// configs differ only in their signing hooks, never in publish settings.
 config.publish = {
   provider: 'github',
   owner: 'sgj666',
