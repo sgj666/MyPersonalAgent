@@ -91,11 +91,13 @@ function classroomStep(delta) {
     clsPage = next;
     _clsApplyTransform();
     _clsSetChrome();
+    if (window.ClassroomAnnotator) window.ClassroomAnnotator.pageChanged();
 }
 
-/** 批注 is a placeholder until the annotation surface lands (second batch). */
+/** Toggle the annotation canvas over the page (classroom-annotate.js). */
 function classroomAnnotate() {
-    _clsStatus(t('cls_annotate_soon'));
+    if (!clsTarget || clsEnded) return;
+    if (window.ClassroomAnnotator) window.ClassroomAnnotator.toggle();
 }
 
 function _clsPageCount(html) {
@@ -124,6 +126,7 @@ function loadClassroomView() {
     clsStartedAt = new Date().toISOString();
     const done = document.getElementById('cls-endcard');
     if (done) done.classList.add('hidden');
+    if (window.ClassroomAnnotator) window.ClassroomAnnotator.reset();
     _clsStatus('');
     _clsSetChrome();
     if (!clsTarget) { _clsShowEmpty(); return; }
@@ -160,6 +163,10 @@ function classroomEnd() {
     clsEnded = true;
     _clsSetChrome();
     _clsStatus(t('cls_recording'));
+    const paint = window.ClassroomAnnotator
+        ? window.ClassroomAnnotator.collect()
+        : { annotations: [], preview_png: null };
+    if (window.ClassroomAnnotator) window.ClassroomAnnotator.close();
     const body = {
         path: clsTarget.path || '',
         title: clsTarget.title || '',
@@ -169,6 +176,7 @@ function classroomEnd() {
         ended_at: new Date().toISOString(),
         session_id: (typeof sessionId === 'string' ? sessionId : ''),
         agent_id: (typeof activeAgentId === 'string' ? activeAgentId : ''),
+        annotations: paint.annotations,
     };
     fetch('/api/classroom/record', {
         method: 'POST',
@@ -205,6 +213,13 @@ document.addEventListener('keydown', e => {
     if (typeof currentView === 'undefined' || currentView !== 'classroom') return;
     const tag = (e.target && e.target.tagName) || '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (window.ClassroomAnnotator && window.ClassroomAnnotator.isActive()) {
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            window.ClassroomAnnotator.close();
+        }
+        return;
+    }
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === ' ') {
         e.preventDefault();
         classroomStep(1);

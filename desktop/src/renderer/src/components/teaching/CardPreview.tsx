@@ -18,6 +18,8 @@ export interface CardPreviewProps {
   /** A deck: show only `section.slide[data-slide=N]` (1-based). */
   slide?: number
   label: string
+  /** Drawn above the page at its display scale (annotation surface). */
+  renderOverlay?: (scale: number) => React.ReactNode
 }
 
 /** Hide every slide but one and pin it to the top-left of the frame. */
@@ -34,6 +36,7 @@ const CardPreview: React.FC<CardPreviewProps> = ({
   emptyText,
   slide,
   label,
+  renderOverlay,
 }) => {
   const boxRef = useRef<HTMLDivElement>(null)
   const [scale, setScale] = useState(0.3)
@@ -74,13 +77,16 @@ const CardPreview: React.FC<CardPreviewProps> = ({
             <InlineError title={t('twt_preview_unavailable')} message={error} onRetry={onRetry} />
           </div>
         ) : doc ? (
-          <iframe
-            title={label}
-            className="twt-preview-iframe"
-            sandbox=""
-            srcDoc={doc}
-            style={{ width, height, transform: `scale(${scale})` }}
-          />
+          <>
+            <iframe
+              title={label}
+              className="twt-preview-iframe"
+              sandbox=""
+              srcDoc={doc}
+              style={{ width, height, transform: `scale(${scale})` }}
+            />
+            {renderOverlay && <div className="absolute inset-0 z-10">{renderOverlay(scale)}</div>}
+          </>
         ) : (
           <div className="twt-preview-msg">
             <p>{emptyText}</p>

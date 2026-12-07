@@ -1,5 +1,6 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
+import fs from 'fs'
 import path from 'path'
 
 // '@product' resolves to the built-in default (empty). An alternate build
@@ -21,8 +22,41 @@ const sharedDepAliases = process.env.COW_PRODUCT_DIR
     }
   : {}
 
+// Excalidraw loads its font files at runtime by a base URL, not through Vite's
+// asset graph. Serve the package's fonts from that URL in dev and copy them
+// next to the built renderer, so annotation text works with no network.
+function excalidrawFonts(): Plugin {
+  const source = path.resolve(__dirname, 'node_modules/@excalidraw/excalidraw/dist/prod/fonts')
+  return {
+    name: 'cow-excalidraw-fonts',
+    configureServer(server) {
+      server.middlewares.use('/excalidraw', (req, res, next) => {
+        const rel = decodeURIComponent((req.url || '').split('?')[0]).replace(/^\/+/, '')
+        const file = path.resolve(source, rel)
+        if (!rel.startsWith('fonts/') || (file !== source && !file.startsWith(source + path.sep))) {
+          next()
+          return
+        }
+        fs.stat(file, (err, stat) => {
+          if (err || !stat.isFile()) {
+            next()
+            return
+          }
+          res.setHeader('Content-Type', 'font/woff2')
+          res.setHeader('Cache-Control', 'no-cache')
+          fs.createReadStream(file).pipe(res)
+        })
+      })
+    },
+    closeBundle() {
+      const target = path.resolve(__dirname, 'dist/renderer/excalidraw/fonts')
+      fs.cpSync(source, target, { recursive: true })
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), excalidrawFonts()],
   root: path.resolve(__dirname, 'src/renderer'),
   base: './',
   publicDir: path.resolve(__dirname, '../channel/web/static'),

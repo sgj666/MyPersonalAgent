@@ -46,6 +46,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openExternal: (url: string) => ipcRenderer.invoke('open-external', url) as Promise<boolean>,
   revealPath: (targetPath: string) => ipcRenderer.invoke('reveal-path', targetPath) as Promise<void>,
   exportImage: (options: ImageExportOptions) => ipcRenderer.invoke('export-image', options) as Promise<ExportResult<{ path: string; width: number; height: number }>>,
+  captureRegion: (rect: { x: number; y: number; width: number; height: number }) =>
+    ipcRenderer.invoke('capture-region', rect) as Promise<{ ok: boolean; dataUrl?: string; error?: string }>,
   exportPdf: (options: PdfExportOptions) => ipcRenderer.invoke('export-pdf', options) as Promise<ExportResult<{ path: string }>>,
 
   // Each listener registrar returns an unsubscribe fn so renderers can clean

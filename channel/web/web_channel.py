@@ -26,7 +26,7 @@ from channel.web.api.auth import (  # noqa: F401
     McpOAuthCallbackHandler,
 )
 from channel.web.api.classroom import (  # noqa: F401
-    CLASSROOM_URLS, ClassroomRecordHandler,
+    CLASSROOM_URLS, ClassroomAnnotationHandler, ClassroomRecordHandler,
 )
 from channel.web.api.channels import (  # noqa: F401
     ChannelsHandler, FeishuRegisterHandler, WeixinQrHandler,

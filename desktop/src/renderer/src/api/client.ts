@@ -76,6 +76,7 @@ import type {
   ReminderPreview,
   TimetableKind,
 } from '../types'
+import type { AnnotationPagePayload, AnnotationScene } from '../lib/annotation'
 import { getLang, t } from '../i18n'
 
 export interface ApiResult {
@@ -137,13 +138,35 @@ export interface ClassroomRecordRequest {
   started_at: string
   ended_at: string
   session_id?: string
+  /** One entry per marked page; the server writes `.excalidraw` sidecars. */
+  annotations?: AnnotationPagePayload[]
+}
+
+/** GET/POST /api/classroom/annotation: one page's live marks. */
+export interface ClassroomAnnotationRequest {
+  path: string
+  title: string
+  page: number
+  scene: AnnotationScene
+  /** Composited PNG data URL; omitted when the page has no preview yet. */
+  png?: string
+}
+
+export interface ClassroomAnnotationResult {
+  status: string
+  message?: string
+  exists?: boolean
+  scene?: unknown
+  png?: boolean
+  rel?: string
+  page?: number
 }
 
 export interface ClassroomRecordResult {
   status: string
   message?: string
   indexed?: boolean
-  record?: { path: string; rel: string; title: string; pages: number; page: number; duration: string }
+  record?: { path: string; rel: string; title: string; pages: number; page: number; duration: string; annotations?: string[] }
 }
 
 export interface TeachingRecentItem {
@@ -2102,6 +2125,15 @@ class ApiClient {
   /** POST /api/classroom/record — one HTML record per finished class. */
   async recordClassroom(req: ClassroomRecordRequest): Promise<ClassroomRecordResult> {
     return this.teachingCall<ClassroomRecordResult>('/api/classroom/record', 'POST', req)
+  }
+
+  async saveClassroomAnnotation(req: ClassroomAnnotationRequest): Promise<ClassroomAnnotationResult> {
+    return this.teachingCall<ClassroomAnnotationResult>('/api/classroom/annotation', 'POST', req)
+  }
+
+  async loadClassroomAnnotation(path: string, page: number, title = ''): Promise<ClassroomAnnotationResult> {
+    const q = new URLSearchParams({ path, page: String(page), title })
+    return this.teachingCall<ClassroomAnnotationResult>(`/api/classroom/annotation?${q.toString()}`)
   }
 
   /** PUT /api/teaching/draft; answers the workspace-relative path it wrote. */

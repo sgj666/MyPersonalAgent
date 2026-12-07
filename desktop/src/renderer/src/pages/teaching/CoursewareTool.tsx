@@ -10,6 +10,7 @@ import {
   History,
   Images,
   MonitorPlay,
+  PenLine,
   Presentation,
   RefreshCw,
   Sparkles,
@@ -21,6 +22,7 @@ import apiClient from '../../api/client'
 import type { TeachingRecentItem } from '../../api/client'
 import EmbeddedChat from '../../components/EmbeddedChat'
 import CardPreview from '../../components/teaching/CardPreview'
+import type { ClassroomAnnotatorHandle } from '../../components/ClassroomAnnotator'
 import DeliverBar, { type DeliverStatus } from '../../components/teaching/DeliverBar'
 import { bookChoices, filesUnder, knowledgeFiles, SelectOrType, TEXTBOOKS, UNIT_CHOICES } from '../../components/teaching/MaterialPicker'
 import { Skeleton } from '../../components/teaching/states'
@@ -30,6 +32,11 @@ import { saveRenderedFile, suggestedExportName } from '../../lib/remoteExport'
 import { errorText, shortDate } from '../../lib/teaching'
 import { useRemoteBackend } from '../../lib/useRemoteBackend'
 import { classroomRoute } from '../../lib/classroom'
+import {
+  emptyAnnotationScene,
+  normalizeAnnotationScene,
+  type AnnotationScene,
+} from '../../lib/annotation'
 import {
   DECK_LAYOUTS,
   DECK_THEMES,
@@ -69,6 +76,15 @@ type SourceMode = 'plan' | 'manual'
 /** Layouts whose body is a plain bullet list the side editor can change. */
 const BULLET_LAYOUTS: DeckLayout[] = ['agenda', 'objectives', 'bullets', 'summary']
 
+type AnnotatorProps = {
+  scene: AnnotationScene
+  scale: number
+  onChange: (scene: AnnotationScene) => void
+}
+type AnnotatorComponent = React.ForwardRefExoticComponent<
+  AnnotatorProps & React.RefAttributes<ClassroomAnnotatorHandle>
+>
+
 const CoursewareTool: React.FC = () => {
   const source = useTeachingSource()
   const remote = useRemoteBackend()
@@ -95,6 +111,15 @@ const CoursewareTool: React.FC = () => {
   const [previewLoading, setPreviewLoading] = useState(false)
   const [previewError, setPreviewError] = useState('')
   const previewSeq = useRef(0)
+
+  // Annotation over the preview: same Excalidraw surface and save endpoint as
+  // the classroom, one `.excalidraw` file per slide under 课堂/<slug>/.
+  const [annotating, setAnnotating] = useState(false)
+  const [annoScenes, setAnnoScenes] = useState<Record<number, AnnotationScene>>({})
+  const [Annotator, setAnnotator] = useState<AnnotatorComponent | null>(null)
+  const annotatorRef = useRef<ClassroomAnnotatorHandle | null>(null)
+  const annoTimer = useRef<number | undefined>(undefined)
+  const annoPending = useRef<{ page: number; scene: AnnotationScene } | null>(null)
 
   // ?demo=1 opens on a filled deck: the rail, the preview and the script pane
   // all show real content instead of three placeholders.
@@ -287,6 +312,97 @@ const CoursewareTool: React.FC = () => {
     } finally {
       setBusy('')
     }
+  }
+
+  const annoTitle = deck?.meta.title || unit || (preview?.path || '').split(/[\\/]/).pop() || ''
+
+  useEffect(() => {
+    if (!annotating || Annotator) return
+    let cancelled = false
+    import('../../components/ClassroomAnnotator')
+      .then((mod) => {
+        if (!cancelled) setAnnotator(() => mod.ClassroomAnnotator)
+      })
+      .catch((err) => {
+        if (!cancelled) setStatus({ text: errorText(err), tone: 'error' })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [annotating, Annotator])
+
+  const flushAnno = async () => {
+    clearTimeout(annoTimer.current)
+    annoTimer.current = undefined
+    const job = annoPending.current
+    annoPending.current = null
+    if (!job || !preview?.path) return
+    try {
+      await apiClient.saveClassroomAnnotation({
+        path: preview.path,
+        title: annoTitle,
+        page: job.page,
+        scene: job.scene,
+      })
+    } catch {
+      // Best effort; the classroom repeats the save when the deck is played.
+    }
+  }
+
+  const queueAnno = (pageNo: number, scene: AnnotationScene) => {
+    setAnnoScenes((prev) => ({ ...prev, [pageNo]: scene }))
+    annoPending.current = { page: pageNo, scene }
+    clearTimeout(annoTimer.current)
+    annoTimer.current = window.setTimeout(() => {
+      void flushAnno()
+    }, 800)
+  }
+
+  useEffect(() => {
+    if (!annotating || !preview?.path) return
+    const pageNo = current + 1
+    if (annoScenes[pageNo]) return
+    let cancelled = false
+    apiClient
+      .loadClassroomAnnotation(preview.path, pageNo, annoTitle)
+      .then((res) => {
+        if (cancelled || res.status !== 'success' || !res.exists) return
+        const scene = normalizeAnnotationScene(res.scene)
+        setAnnoScenes((prev) => (prev[pageNo] ? prev : { ...prev, [pageNo]: scene }))
+      })
+      .catch(() => {
+        // First time on this slide: start blank.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [annotating, preview?.path, current, annoTitle, annoScenes])
+
+  // A newly rendered file is a different page set; old marks do not carry over.
+  useEffect(() => {
+    setAnnotating(false)
+    setAnnoScenes({})
+  }, [preview?.path])
+
+  const toggleAnnotate = async () => {
+    if (!preview?.path) return
+    if (annotating) {
+      const live = annotatorRef.current?.getScene()
+      if (live) queueAnno(current + 1, live)
+      await flushAnno()
+      setAnnotating(false)
+      return
+    }
+    setAnnotating(true)
+  }
+
+  const selectSlide = (index: number) => {
+    if (annotating) {
+      const live = annotatorRef.current?.getScene()
+      if (live) queueAnno(current + 1, live)
+      void flushAnno()
+    }
+    setCurrent(index)
   }
 
   const exportPngs = async () => {
@@ -557,7 +673,7 @@ const CoursewareTool: React.FC = () => {
                       aria-label={t('twt_page_prev')}
                       title={t('twt_page_prev')}
                       disabled={current === 0}
-                      onClick={() => setCurrent(current - 1)}
+                      onClick={() => selectSlide(current - 1)}
                     >
                       <ChevronLeft size={15} />
                     </button>
@@ -567,7 +683,7 @@ const CoursewareTool: React.FC = () => {
                       aria-label={t('twt_page_next')}
                       title={t('twt_page_next')}
                       disabled={current >= deck.slides.length - 1}
-                      onClick={() => setCurrent(current + 1)}
+                      onClick={() => selectSlide(current + 1)}
                     >
                       <ChevronRight size={15} />
                     </button>
@@ -599,6 +715,17 @@ const CoursewareTool: React.FC = () => {
                       </select>
                     </label>
                   )}
+                  <button
+                    type="button"
+                    className={`twb-btn twt-btn-md${annotating ? ' is-on' : ''}`}
+                    onClick={() => void toggleAnnotate()}
+                    disabled={!preview?.path || previewLoading}
+                    title={annotating ? t('cls_play_mode') : t('cls_annotate_hint')}
+                    aria-pressed={annotating}
+                  >
+                    <PenLine size={14} />
+                    <span>{annotating ? t('cls_play_mode') : t('cls_annotate')}</span>
+                  </button>
                   <button type="button" className="twb-btn twt-btn-md" onClick={redraw} disabled={skill.running}>
                     {redrawing ? <RefreshCw size={14} className="twb-spin" /> : <Wand2 size={14} />}
                     <span>{t('twt_redraw')}</span>
@@ -614,7 +741,7 @@ const CoursewareTool: React.FC = () => {
                     aria-selected={i === current}
                     title={s.title || t('twt_untitled')}
                     className={`twt-page-chip${i === current ? ' is-on' : ''}`}
-                    onClick={() => setCurrent(i)}
+                    onClick={() => selectSlide(i)}
                   >
                     {i + 1}
                   </button>
@@ -630,6 +757,20 @@ const CoursewareTool: React.FC = () => {
                 error={previewError}
                 onRetry={() => deck && renderPreview(deck)}
                 emptyText={t('twt_preview_pending')}
+                renderOverlay={
+                  annotating && preview?.path
+                    ? (scale) =>
+                        Annotator ? (
+                          <Annotator
+                            key={current}
+                            ref={annotatorRef}
+                            scene={annoScenes[current + 1] || emptyAnnotationScene()}
+                            scale={scale}
+                            onChange={(scene) => queueAnno(current + 1, scene)}
+                          />
+                        ) : null
+                    : undefined
+                }
               />
               {slide && !isSvgPage(slide) && (
                 <div className="twt-slide-edit">

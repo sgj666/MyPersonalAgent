@@ -264,6 +264,12 @@
   box-shadow: var(--twb-shadow-sm);
 }
 
+.twb-btn.is-on {
+  background: var(--twb-accent);
+  border-color: var(--twb-accent);
+  color: var(--twb-accent-ink);
+}
+
 .twb-btn-primary {
   background: #d6f1e2;
   color: #1f5a3d;

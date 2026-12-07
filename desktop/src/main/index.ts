@@ -1,4 +1,4 @@
-import { app, BrowserWindow, screen, session, shell, ipcMain, dialog, nativeImage, Notification, systemPreferences, crashReporter, Menu, clipboard, net } from 'electron'
+import { app, BrowserWindow, screen, session, shell, ipcMain, dialog, nativeImage, Notification, systemPreferences, crashReporter, Menu, clipboard, net, protocol } from 'electron'
 import path from 'path'
 import fs from 'fs'
 import os from 'os'
@@ -18,6 +18,14 @@ import {
   repairWindowsShortcuts,
   getRuntimeAppIcon,
 } from './app-icon'
+
+// Excalidraw fetches its font subsets itself. Over file:// Chromium's fetch
+// cannot read local files, so the production renderer loads them through this
+// privileged scheme instead; dev keeps using the Vite middleware.
+protocol.registerSchemesAsPrivileged([{
+  scheme: 'cowasset',
+  privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true },
+}])
 
 // Where the packaged backend keeps its writable data (config.json, run.log).
 // Kept in sync with COW_DATA_DIR in python-manager.ts so the desktop shell
@@ -887,6 +895,30 @@ function listLanAddresses(): string[] {
 function setupIPC() {
   ipcMain.handle('export-image', (_event, options) => exportImage(options))
   ipcMain.handle('export-pdf', (_event, options) => exportPdf(options))
+  // The classroom preview is deck iframe + annotation canvas already composed
+  // on screen, so capture the live window region instead of re-rendering the
+  // HTML in a scratch window (which would lose the overlay).
+  ipcMain.handle('capture-region', async (event, rect) => {
+    try {
+      const win = BrowserWindow.fromWebContents(event.sender)
+      if (!win) return { ok: false, error: '窗口不可用' }
+      const values = [rect?.x, rect?.y, rect?.width, rect?.height].map(Number)
+      if (values.some((n) => !Number.isFinite(n)) || values[2] <= 0 || values[3] <= 0) {
+        return { ok: false, error: '截图区域无效' }
+      }
+      const [contentW, contentH] = win.getContentSize()
+      const x = Math.max(0, Math.floor(values[0]))
+      const y = Math.max(0, Math.floor(values[1]))
+      const width = Math.min(Math.ceil(values[2]), contentW - x)
+      const height = Math.min(Math.ceil(values[3]), contentH - y)
+      if (width <= 0 || height <= 0) return { ok: false, error: '截图区域超出窗口' }
+      const image = await event.sender.capturePage({ x, y, width, height })
+      if (image.isEmpty()) return { ok: false, error: '页面截图为空' }
+      return { ok: true, dataUrl: image.toDataURL() }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
   // Await the port decision rather than reading the current guess: the renderer
   // usually asks before startBackend() has probed anything, and a wrong answer
   // here means it polls a port nothing will ever listen on.
@@ -1152,7 +1184,30 @@ if (!gotTheLock) {
   })
 }
 
+function serveExcalidrawAssets() {
+  const root = path.join(__dirname, '..', 'renderer', 'excalidraw')
+  protocol.handle('cowasset', async (request) => {
+    try {
+      const rel = decodeURIComponent(new URL(request.url).pathname).replace(/^\/+/, '')
+      const file = path.resolve(root, rel)
+      if (file !== root && !file.startsWith(root + path.sep)) {
+        return new Response('not found', { status: 404 })
+      }
+      const data = await fs.promises.readFile(file)
+      return new Response(data, {
+        headers: {
+          'Content-Type': rel.endsWith('.woff2') ? 'font/woff2' : 'application/octet-stream',
+          'Access-Control-Allow-Origin': '*',
+        },
+      })
+    } catch {
+      return new Response('not found', { status: 404 })
+    }
+  })
+}
+
 app.whenReady().then(async () => {
+  serveExcalidrawAssets()
   // Set Dock icon on macOS (PNG is most reliable for nativeImage)
   if (process.platform === 'darwin') {
     const pngPath = getIconPath('png')

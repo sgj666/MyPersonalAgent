@@ -80,6 +80,8 @@ export interface ElectronAPI {
   /** Show a local file selected in Finder / Explorer. */
   revealPath?: (targetPath: string) => Promise<void>
   exportImage?: (options: ImageExportOptions) => Promise<ExportResult<{ path: string; width: number; height: number }>>
+  /** Screenshot a CSS-pixel rectangle of the live window (deck + nothing else). */
+  captureRegion?: (rect: { x: number; y: number; width: number; height: number }) => Promise<{ ok: boolean; dataUrl?: string; error?: string }>
   exportPdf?: (options: PdfExportOptions) => Promise<ExportResult<{ path: string }>>
   /** Download a server-rendered HTML, then print/capture it locally. */
   exportRemoteHtml?: (request: RemoteExportRequest) => Promise<RemoteExportResult>
@@ -1941,5 +1943,12 @@ export interface LogEvent {
 declare global {
   interface Window {
     electronAPI?: ElectronAPI
+  }
+}
+
+declare global {
+  interface Window {
+    /** Excalidraw's runtime font base; set before its lazy chunk loads. */
+    EXCALIDRAW_ASSET_PATH?: string
   }
 }

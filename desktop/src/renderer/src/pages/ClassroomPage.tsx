@@ -3,11 +3,25 @@
 // sandboxed iframe and is paged by shifting it, because the frame deliberately
 // cannot be read from here (no allow-same-origin) -- the renderer stacks
 // 1280x720 pages 24px apart, which is all the pager needs.
+//
+// Annotation mode swaps the deck for an Excalidraw surface in the same box
+// (bundled locally, fonts included). Each edited page autosaves one
+// `.excalidraw` document; leaving class sends them with the record, and the
+// current page's marks are composited over a capture of the live deck for the
+// record's preview.
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, ChevronLeft, ChevronRight, MonitorPlay, PenLine } from 'lucide-react'
 import apiClient from '../api/client'
 import { t } from '../i18n'
+import type { ClassroomAnnotatorHandle } from '../components/ClassroomAnnotator'
+import {
+  annotationsPayload,
+  emptyAnnotationScene,
+  normalizeAnnotationScene,
+  type AnnotationScene,
+} from '../lib/annotation'
+import { composeAnnotationPng } from '../lib/annotationPng'
 import { errorText } from '../lib/teaching'
 import { showToast } from '../lib/toast'
 import { useSessionStore } from '../store/sessionStore'
@@ -20,6 +34,16 @@ import {
 } from '../lib/classroom'
 
 const PAGE_STEP = CLASSROOM_PAGE_H + CLASSROOM_PAGE_GAP
+const ANNOTATION_SAVE_DELAY = 800
+
+type AnnotatorProps = {
+  scene: AnnotationScene
+  scale: number
+  onChange: (scene: AnnotationScene) => void
+}
+type AnnotatorComponent = React.ForwardRefExoticComponent<
+  AnnotatorProps & React.RefAttributes<ClassroomAnnotatorHandle>
+>
 
 const ClassroomPage: React.FC = () => {
   const [params] = useSearchParams()
@@ -33,8 +57,18 @@ const ClassroomPage: React.FC = () => {
   const [src, setSrc] = useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [annotating, setAnnotating] = useState(false)
+  const [scenes, setScenes] = useState<Record<number, AnnotationScene>>({})
+  const [Annotator, setAnnotator] = useState<AnnotatorComponent | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
+  const pageBoxRef = useRef<HTMLDivElement | null>(null)
+  const overlayRef = useRef<HTMLDivElement | null>(null)
+  const annotatorRef = useRef<ClassroomAnnotatorHandle | null>(null)
   const startedAt = useRef(new Date().toISOString())
+  const lastPreviewBlob = useRef<Blob | null>(null)
+  const lastPreviewPage = useRef(0)
+  const saveTimer = useRef<number | undefined>(undefined)
+  const pendingSave = useRef<{ page: number; scene: AnnotationScene } | null>(null)
 
   const title = target?.title || (target?.path || '').split(/[\\/]/).pop() || t('cls_title')
 
@@ -44,6 +78,8 @@ const ClassroomPage: React.FC = () => {
     setPage(0)
     setError('')
     setSrc('')
+    setAnnotating(false)
+    setScenes({})
     startedAt.current = new Date().toISOString()
     if (!target) {
       setPages(1)
@@ -84,8 +120,132 @@ const ClassroomPage: React.FC = () => {
     return () => observer.disconnect()
   }, [target])
 
+  // Excalidraw is a large, lazy chunk: only annotation mode pays for it.
+  useEffect(() => {
+    if (!annotating || Annotator) return
+    let cancelled = false
+    import('../components/ClassroomAnnotator')
+      .then((mod) => {
+        if (!cancelled) setAnnotator(() => mod.ClassroomAnnotator)
+      })
+      .catch((err) => {
+        if (!cancelled) setError(errorText(err))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [annotating, Annotator])
+
+  const persistScene = (pageNo: number, scene: AnnotationScene) => {
+    setScenes((prev) => ({ ...prev, [pageNo]: scene }))
+    pendingSave.current = { page: pageNo, scene }
+    clearTimeout(saveTimer.current)
+    saveTimer.current = window.setTimeout(() => {
+      void flushSave()
+    }, ANNOTATION_SAVE_DELAY)
+  }
+
+  // Autosave is best effort: a lost save still reaches the record at exit.
+  const flushSave = async () => {
+    clearTimeout(saveTimer.current)
+    saveTimer.current = undefined
+    const job = pendingSave.current
+    pendingSave.current = null
+    if (!job || !target) return
+    try {
+      await apiClient.saveClassroomAnnotation({
+        path: target.path,
+        title: target.title || title,
+        page: job.page,
+        scene: job.scene,
+      })
+    } catch {
+      // The record sends the same scene again; losing an autosave is not fatal.
+    }
+  }
+
+  // Reopening a deck restores what was drawn last time, unless this page was
+  // already edited in the current session.
+  useEffect(() => {
+    if (!annotating || !target) return
+    const pageNo = page + 1
+    if (scenes[pageNo]) return
+    let cancelled = false
+    apiClient
+      .loadClassroomAnnotation(target.path, pageNo, title)
+      .then((res) => {
+        if (cancelled || res.status !== 'success' || !res.exists) return
+        const scene = normalizeAnnotationScene(res.scene)
+        setScenes((prev) => (prev[pageNo] ? prev : { ...prev, [pageNo]: scene }))
+      })
+      .catch(() => {
+        // No saved annotation yet (or the read failed); start from a blank page.
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [annotating, target, page, title, scenes])
+
   const step = (delta: number) => {
-    setPage((current) => Math.max(0, Math.min(pages - 1, current + delta)))
+    const next = Math.max(0, Math.min(pages - 1, page + delta))
+    if (next === page) return
+    if (annotating) {
+      const live = annotatorRef.current?.getScene()
+      if (live) persistScene(page + 1, live)
+      void flushSave()
+    }
+    lastPreviewBlob.current = null
+    setPage(next)
+  }
+
+  const toggleAnnotate = async () => {
+    if (!target || saving) return
+    if (annotating) {
+      const live = annotatorRef.current?.getScene()
+      if (live) persistScene(page + 1, live)
+      const blob = await annotatorRef.current?.exportPng()
+      if (blob) {
+        lastPreviewBlob.current = blob
+        lastPreviewPage.current = page + 1
+      }
+      void flushSave()
+      setAnnotating(false)
+      return
+    }
+    lastPreviewBlob.current = null
+    setAnnotating(true)
+  }
+
+  /** Base capture + transparent annotation PNG → one record preview. */
+  const capturePreview = async (pageNo: number): Promise<string | undefined> => {
+    const annotation = lastPreviewBlob.current
+    if (!annotation || lastPreviewPage.current !== pageNo) return undefined
+    let base: string | null = null
+    const box = pageBoxRef.current
+    const capture = window.electronAPI?.captureRegion
+    if (box && capture) {
+      const rect = box.getBoundingClientRect()
+      const overlay = overlayRef.current
+      if (overlay) overlay.style.visibility = 'hidden'
+      try {
+        await new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        })
+        const result = await capture({
+          x: rect.left,
+          y: rect.top,
+          width: rect.width,
+          height: rect.height,
+        })
+        if (result.ok && result.dataUrl) base = result.dataUrl
+      } catch {
+        // No capture: the annotation-only preview is still worth keeping.
+      } finally {
+        if (overlay) overlay.style.visibility = ''
+      }
+    }
+    const png = await composeAnnotationPng(base, annotation)
+    return png || undefined
   }
 
   const endClass = async () => {
@@ -93,14 +253,32 @@ const ClassroomPage: React.FC = () => {
     setSaving(true)
     setError('')
     try {
+      const pageNo = page + 1
+      let current = scenes[pageNo]
+      if (annotating) {
+        const live = annotatorRef.current?.getScene()
+        if (live) {
+          current = live
+          persistScene(pageNo, live)
+        }
+        const blob = await annotatorRef.current?.exportPng()
+        if (blob) {
+          lastPreviewBlob.current = blob
+          lastPreviewPage.current = pageNo
+        }
+      }
+      await flushSave()
+      const png = await capturePreview(pageNo)
+      const allScenes = current ? { ...scenes, [pageNo]: current } : scenes
       const res = await apiClient.recordClassroom({
         path: target.path,
-        title: target.title,
+        title: target.title || title,
         pages,
-        page: page + 1,
+        page: pageNo,
         started_at: startedAt.current,
         ended_at: new Date().toISOString(),
         session_id: useSessionStore.getState().activeId || '',
+        annotations: annotationsPayload(allScenes, { page: pageNo, png }),
       })
       if (res.status !== 'success' || !res.record) throw new Error(res.message || t('cls_record_failed'))
       showToast(t('cls_recorded').replace('{name}', res.record.rel))
@@ -111,14 +289,22 @@ const ClassroomPage: React.FC = () => {
     }
   }
 
-  // ← → page, Esc leaves. Held with the latest state so the listener need not
-  // be re-bound on every render of the deck.
-  const keys = useRef({ step, endClass })
-  keys.current = { step, endClass }
+  // ← → page, Esc leaves (or leaves annotation mode). Held with the latest
+  // state so the listener need not be re-bound on every render of the deck.
+  const keys = useRef({ step, endClass, toggleAnnotate, annotating })
+  keys.current = { step, endClass, toggleAnnotate, annotating }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName || ''
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      if (keys.current.annotating) {
+        // Excalidraw owns arrows, space and typing while its surface is up.
+        if (e.key === 'Escape') {
+          e.preventDefault()
+          void keys.current.toggleAnnotate()
+        }
+        return
+      }
       if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === ' ') {
         e.preventDefault()
         keys.current.step(1)
@@ -160,12 +346,18 @@ const ClassroomPage: React.FC = () => {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            disabled
-            title={t('cls_annotate_soon')}
-            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-btn border border-default text-[13px] font-semibold text-content disabled:opacity-50"
+            onClick={() => void toggleAnnotate()}
+            disabled={!target || saving}
+            title={annotating ? t('cls_play_mode') : t('cls_annotate_hint')}
+            aria-pressed={annotating}
+            className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-btn border text-[13px] font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-default ${
+              annotating
+                ? 'bg-accent text-accent-contrast border-accent hover:bg-accent-hover'
+                : 'border-default text-content hover:bg-surface-2'
+            }`}
           >
             <PenLine size={14} />
-            <span>{t('cls_annotate')}</span>
+            <span>{annotating ? t('cls_play_mode') : t('cls_annotate')}</span>
           </button>
           <button
             type="button"
@@ -214,6 +406,7 @@ const ClassroomPage: React.FC = () => {
         )}
         {target && (
           <div
+            ref={pageBoxRef}
             className="relative overflow-hidden rounded-[10px] bg-[#e7eaf0] shadow-[0_24px_60px_rgba(0,0,0,0.45)]"
             style={{ width: boxW, height: boxH }}
           >
@@ -231,13 +424,28 @@ const ClassroomPage: React.FC = () => {
                 }}
               />
             )}
+            {annotating && Annotator && (
+              <div ref={overlayRef} className="absolute inset-0 z-10">
+                <Annotator
+                  key={page}
+                  ref={annotatorRef}
+                  scene={scenes[page + 1] || emptyAnnotationScene()}
+                  scale={scale}
+                  onChange={(scene) => persistScene(page + 1, scene)}
+                />
+              </div>
+            )}
           </div>
         )}
       </main>
 
       <footer className="flex items-center justify-between gap-4 px-4 h-10 flex-shrink-0 bg-surface border-t border-default">
-        <span className="text-[12px] text-content-tertiary truncate">{error || (saving ? t('cls_recording') : '')}</span>
-        <span className="text-[12px] text-content-tertiary flex-shrink-0">{t('cls_keys_hint')}</span>
+        <span className="text-[12px] text-content-tertiary truncate">
+          {error || (saving ? t('cls_recording') : annotating ? t('cls_annotate_hint') : '')}
+        </span>
+        <span className="text-[12px] text-content-tertiary flex-shrink-0">
+          {annotating ? t('cls_annotate_keys') : t('cls_keys_hint')}
+        </span>
       </footer>
     </div>
   )

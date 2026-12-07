@@ -250,3 +250,97 @@ html.dark #view-classroom.tw-view {
         padding: 0 10px;
     }
 }
+
+/* ---- annotation layer (classroom-annotate.js) ---------------------- */
+
+#view-classroom .cls-btn.is-on {
+    background: var(--tw-accent);
+    border-color: var(--tw-accent);
+    color: var(--tw-accent-ink);
+}
+
+#view-classroom .cls-anno-layer {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+}
+
+#view-classroom .cls-anno-layer.hidden {
+    display: none;
+}
+
+#view-classroom .cls-anno-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+    cursor: crosshair;
+}
+
+#view-classroom .cls-anno-tools {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 6px;
+    border: 1px solid var(--tw-rim);
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--tw-surface) 94%, transparent);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28);
+    backdrop-filter: blur(8px);
+}
+
+#view-classroom .cls-anno-tools button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--tw-ink);
+    font-size: 13px;
+    cursor: pointer;
+}
+
+#view-classroom .cls-anno-tools button:hover {
+    background: var(--tw-surface-2);
+}
+
+#view-classroom .cls-anno-tools button.is-on {
+    background: var(--tw-accent);
+    color: var(--tw-accent-ink);
+}
+
+#view-classroom .cls-anno-tools .cls-anno-color {
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border-radius: 50%;
+    background: var(--anno-color);
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+}
+
+#view-classroom .cls-anno-tools .cls-anno-color.is-on {
+    box-shadow: 0 0 0 2px var(--tw-surface), 0 0 0 4px var(--tw-accent);
+}
+
+#view-classroom .cls-anno-tools .cls-anno-done {
+    width: auto;
+    padding: 0 10px;
+    background: var(--tw-accent);
+    color: var(--tw-accent-ink);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+#view-classroom .cls-anno-tools .cls-anno-sep {
+    width: 1px;
+    height: 18px;
+    margin: 0 2px;
+    background: var(--tw-rim);
+}
