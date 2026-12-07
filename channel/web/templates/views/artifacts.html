@@ -87,6 +87,12 @@
                                             data-tip-key="artifacts_export_pdf" data-tip-float data-tooltip-pos="bottom">
                                         <i class="fas fa-file-pdf"></i>
                                     </button>
+                                    <!-- Play a rendered page (deck HTML, dictation sheet) in the
+                                         classroom view; it records the period on exit. -->
+                                    <button id="art-btn-classroom" class="workspace-icon-btn hidden" onclick="artPlayInClassroom()"
+                                            data-tip-key="cls_play" data-tip-float data-tooltip-pos="bottom">
+                                        <i class="fas fa-chalkboard-user"></i>
+                                    </button>
                                     <button id="art-btn-remove" class="workspace-icon-btn" onclick="artRemoveSelected()"
                                             data-tip-key="artifacts_remove" data-tip-float data-tooltip-pos="bottom">
                                         <i class="fas fa-eye-slash"></i>

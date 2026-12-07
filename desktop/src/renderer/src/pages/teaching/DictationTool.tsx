@@ -4,7 +4,8 @@
 // backend renderer (agent/teaching/render/dictation_html.py); edits here only
 // change the draft it renders.
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { CheckSquare, ExternalLink, FileDown, History, Languages, Printer, Square, Sparkles, Volume2 } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { CheckSquare, ExternalLink, FileDown, History, Languages, MonitorPlay, Printer, Square, Sparkles, Volume2 } from 'lucide-react'
 import { t, tf } from '../../i18n'
 import apiClient from '../../api/client'
 import type { TeachingRecentItem } from '../../api/client'
@@ -16,6 +17,7 @@ import { openImage, saveCardPdf, revealInFolder } from '../../lib/exportImage'
 import { saveRenderedFile, suggestedExportName } from '../../lib/remoteExport'
 import { errorText, todayISO } from '../../lib/teaching'
 import { useRemoteBackend } from '../../lib/useRemoteBackend'
+import { classroomRoute } from '../../lib/classroom'
 import {
   DICTATION_KINDS,
   extractJson,
@@ -58,6 +60,7 @@ const selected = (words: DictationWord[]): DictationWord[] => words.filter((word
 const POS_CHOICES = ['n.', 'v.', 'vt.', 'vi.', 'adj.', 'adv.', 'prep.', 'pron.', 'conj.', 'num.', 'art.', 'int.', 'aux.', 'phr.']
 
 const DictationTool: React.FC = () => {
+  const navigate = useNavigate()
   const source = useTeachingSource()
   const skill = useSkillRun(sessionOf('dictation'))
   const remote = useRemoteBackend()
@@ -531,8 +534,15 @@ const DictationTool: React.FC = () => {
       ? { text: t('twt_running') }
       : status
 
+  /** Play the sheet in the classroom; one page, recorded on exit. */
+  const openClassroom = () => {
+    if (!preview?.path) return
+    navigate(classroomRoute({ path: preview.path, title: title || draft?.meta.title || '', pages: 1 }))
+  }
+
   const actions = [
     { key: 'open', label: t('twt_dict_open_browser'), icon: ExternalLink, onClick: () => void doOpen(), primary: true, disabled: !draft || !chosen.length, busy: busy === 'open' },
+    { key: 'classroom', label: t('cls_play'), icon: MonitorPlay, onClick: openClassroom, disabled: !preview?.path },
     { key: 'html', label: t('twt_dict_save_html'), icon: FileDown, onClick: () => void doSaveHtml(), disabled: !draft || !chosen.length, busy: busy === 'html' },
     { key: 'pdf', label: t('twt_dict_export_pdf'), icon: Printer, onClick: () => void doPdf(), disabled: !draft || !chosen.length, busy: busy === 'pdf' },
   ]

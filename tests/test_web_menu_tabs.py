@@ -148,3 +148,44 @@ def test_sibling_tabs_of_one_view_round_trip(menu_path):
     assert _post(menu)["status"] == "success"
     assert [(i["id"], i["tab"]) for i in _get()["menu"]["groups"][0]["items"]] == [
         ("teach_plan", "plan"), ("teach_advice", "advice")]
+
+
+def test_a_split_of_the_tool_container_is_a_valid_menu():
+    """The supported end state of §6.2: five flat entries over one view, no
+    container, one (view, tab) each."""
+    menu = clean_menu(_menu(
+        _builtin("teaching", "teach_plan", tab="plan"),
+        _builtin("teaching", "teach_courseware", tab="courseware"),
+        _builtin("classroom", "classroom"),
+    ))
+    items = menu["groups"][0]["items"]
+    assert [(i["view"], i.get("tab", "")) for i in items] == [
+        ("teaching", "plan"), ("teaching", "courseware"), ("classroom", ""),
+    ]
+
+
+def test_a_half_done_split_is_refused():
+    """Promoting a child to a flat entry without removing it from the
+    container is the same place twice. The save is refused rather than
+    written, so the sidebar cannot light two rows at once."""
+    with pytest.raises(ValueError, match="repeated view and tab"):
+        clean_menu(_menu(
+            _builtin("teaching", "teaching", children=[_child("teaching", "plan")]),
+            _builtin("teaching", "teach_plan", tab="plan"),
+        ))
+    with pytest.raises(ValueError, match="repeated view and tab"):
+        clean_menu(_menu(
+            _builtin("teaching", "teach_plan", tab="plan"),
+            _builtin("teaching", "teaching", children=[_child("teaching", "plan")]),
+        ))
+
+
+def test_a_tab_entry_cannot_own_children():
+    with pytest.raises(ValueError, match="cannot own children"):
+        clean_menu(_menu(_builtin(
+            "teaching", "teach_plan", tab="plan",
+            children=[_child("teaching", "courseware")],
+        )))
+    # An empty list is not a submenu, so a client that always writes one is fine.
+    menu = clean_menu(_menu(_builtin("teaching", "teach_plan", tab="plan", children=[])))
+    assert "children" not in menu["groups"][0]["items"][0]

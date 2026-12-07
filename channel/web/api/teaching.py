@@ -15,6 +15,7 @@ answer instead of merging by hand.
 import functools
 import json
 import os
+from urllib.parse import quote
 
 import web
 
@@ -23,6 +24,7 @@ from agent.teaching.profile import greeting as teaching_greeting
 from agent.teaching.profile import sync_user_md
 from agent.teaching.store import PROFILE_FIELDS
 from channel.web.core._common import (
+    _build_preview_url,
     _get_workspace_root,
     _request_agent_id,
     _require_auth,
@@ -581,8 +583,32 @@ class TeachingGreetingHandler:
         return _ok(**teaching_greeting(store, refresh=refresh))
 
 
+def _file_urls(files: list) -> None:
+    """Where a browser finds each rendered file: inline and as a download.
+
+    The paths are server-side absolute; the console cannot build the preview
+    token for a directory itself, so both URLs travel with the file.
+    """
+    for item in files:
+        path = item.get("path") or ""
+        try:
+            version = int(os.stat(path).st_mtime)
+        except OSError:
+            version = 0
+        item["file_name"] = os.path.basename(path)
+        item["raw_url"] = f"/api/file?path={quote(path)}&v={version}" if path else ""
+        item["preview_url"] = _build_preview_url(path) if item.get("format") != "pptx" else ""
+
+
 class TeachingRenderHandler:
-    """POST /api/teaching/render; both input and output stay in this agent."""
+    """POST /api/teaching/render; both input and output stay in this agent.
+
+    A request carries one of three sources: the deck/dictation draft itself,
+    the workspace path of a saved draft, or — for the web console's 课件 form —
+    the form's fields, which ``channel/web/api/courseware.py`` turns into a
+    deck. The last one is what makes the browser generate real files instead
+    of only writing a prompt into chat.
+    """
 
     @_endpoint
     def POST(self):
@@ -590,20 +616,34 @@ class TeachingRenderHandler:
 
         body = _body()
         workspace = _get_workspace_root(agent_id=_request_agent_id(body))
+        kind = body.get("kind")
         draft = body.get("draft")
+        built = None
         if draft is None:
-            path = workspace_path(workspace, body.get("draft_path"))
-            if not path.is_file():
-                raise KeyError(body.get("draft_path"))
-            draft = json.loads(path.read_text(encoding="utf-8"))
+            source = body.get("source")
+            if source is not None:
+                if kind != "deck":
+                    raise ValueError("source 只用于 deck 课件")
+                from channel.web.api.courseware import courseware_draft
+
+                built = draft = courseware_draft(source)
+            else:
+                path = workspace_path(workspace, body.get("draft_path"))
+                if not path.is_file():
+                    raise KeyError(body.get("draft_path"))
+                draft = json.loads(path.read_text(encoding="utf-8"))
         tts = body.get("tts", True)
         if not isinstance(tts, bool):
             raise ValueError('tts 请使用 true 或 false')
-        return _ok(**render_draft(
-            body.get("kind"), draft, out_name=body.get("out_name"),
+        result = render_draft(
+            kind, draft, out_name=body.get("out_name"),
             formats=body.get("formats"), a4=body.get("a4", False), workspace=workspace,
             tts=tts,
-        ))
+        )
+        _file_urls(result["files"])
+        if built is not None:
+            result["draft"] = built
+        return _ok(**result)
 
 
 class TeachingDraftHandler:

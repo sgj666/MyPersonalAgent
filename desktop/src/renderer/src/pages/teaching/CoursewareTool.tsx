@@ -2,7 +2,7 @@
 // The page outline (deck JSON) is the single source: confirm it, edit any
 // page, then render; one page can be redrawn without touching the others.
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ChevronLeft,
   ChevronRight,
@@ -25,10 +25,11 @@ import DeliverBar, { type DeliverStatus } from '../../components/teaching/Delive
 import { bookChoices, filesUnder, knowledgeFiles, SelectOrType, TEXTBOOKS, UNIT_CHOICES } from '../../components/teaching/MaterialPicker'
 import { Skeleton } from '../../components/teaching/states'
 import { DEMO_DECK } from '../../components/teaching/demoData'
-import { openImage, revealInFolder, saveCardImage } from '../../lib/exportImage'
+import { revealInFolder, saveCardImage } from '../../lib/exportImage'
 import { saveRenderedFile, suggestedExportName } from '../../lib/remoteExport'
 import { errorText, shortDate } from '../../lib/teaching'
 import { useRemoteBackend } from '../../lib/useRemoteBackend'
+import { classroomRoute } from '../../lib/classroom'
 import {
   DECK_LAYOUTS,
   DECK_THEMES,
@@ -71,6 +72,7 @@ const BULLET_LAYOUTS: DeckLayout[] = ['agenda', 'objectives', 'bullets', 'summar
 const CoursewareTool: React.FC = () => {
   const source = useTeachingSource()
   const remote = useRemoteBackend()
+  const navigate = useNavigate()
   const [params] = useSearchParams()
   const sessionId = sessionOf('courseware')
   const skill = useSkillRun(sessionId)
@@ -333,16 +335,16 @@ const CoursewareTool: React.FC = () => {
     }
   }
 
-  const present = async () => {
+  /** 课堂播放: the classroom view pages the rendered HTML and records on exit. */
+  const present = () => {
     if (!preview?.path) return
-    // Server mode: the deck HTML is served by the backend; the browser opens
-    // that URL instead of a path the file manager can't see.
-    if (remote) {
-      window.open(apiClient.getServeFileUrl(preview.path), '_blank', 'noopener')
-      return
-    }
-    const err = await openImage(preview.path)
-    if (err) setStatus({ text: err, tone: 'error' })
+    navigate(
+      classroomRoute({
+        path: preview.path,
+        title: deck?.meta.title || unit,
+        pages: deck?.slides.length || 0,
+      })
+    )
   }
 
   const shownStatus: DeliverStatus = skill.error

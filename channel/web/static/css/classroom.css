@@ -1,0 +1,252 @@
+/* Classroom: a dark stage around a page-at-a-time deck. The surrounding
+   chrome keeps the clay palette the other teacher views use; only the stage
+   goes dark, which is what a projected deck wants. Scoped to #view-classroom. */
+
+#view-classroom.tw-view {
+    --tw-surface: #FFFFFF;
+    --tw-surface-2: #FFF1E8;
+    --tw-ink: #4A4453;
+    --tw-ink-2: #6E6579;
+    --tw-rim: rgba(96, 84, 74, 0.22);
+    --tw-line: rgba(96, 84, 74, 0.14);
+    --tw-accent: #52A277;
+    --tw-accent-hover: #458C66;
+    --tw-accent-ink: #FFFFFF;
+    --tw-accent-soft: #E3F6EC;
+
+    background: #1B1A1F;
+    color: var(--tw-ink);
+    font-family: Nunito, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+}
+
+html.dark #view-classroom.tw-view {
+    --tw-surface: #171D24;
+    --tw-surface-2: #1E262E;
+    --tw-ink: #E6EDF3;
+    --tw-ink-2: #AEBAC7;
+    --tw-rim: #93A4BC;
+    --tw-line: rgba(255, 255, 255, 0.14);
+    background: #0B0D11;
+}
+
+#view-classroom .cls-shell {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+#view-classroom .cls-bar {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 14px 20px;
+    background: var(--tw-surface);
+    border-bottom: 1px solid var(--tw-line);
+    flex-shrink: 0;
+}
+
+#view-classroom .cls-head {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+}
+
+#view-classroom .cls-head h1 {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--tw-ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+#view-classroom .cls-page-count {
+    font-size: 12px;
+    color: var(--tw-ink-2);
+    font-variant-numeric: tabular-nums;
+}
+
+#view-classroom .cls-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+#view-classroom .cls-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 34px;
+    padding: 0 12px;
+    border: 1px solid var(--tw-rim);
+    border-radius: 10px;
+    background: var(--tw-surface);
+    color: var(--tw-ink);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 150ms ease, border-color 150ms ease, opacity 150ms ease;
+}
+
+#view-classroom .cls-btn:hover:not(:disabled) {
+    background: var(--tw-surface-2);
+    border-color: var(--tw-accent);
+}
+
+#view-classroom .cls-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+#view-classroom .cls-btn-primary {
+    background: var(--tw-accent);
+    border-color: var(--tw-accent);
+    color: var(--tw-accent-ink);
+}
+
+#view-classroom .cls-btn-primary:hover:not(:disabled) {
+    background: var(--tw-accent-hover);
+    border-color: var(--tw-accent-hover);
+}
+
+/* The view's own display rules outrank the utility's `.hidden`, so hiding a
+   child has to be restated here. */
+#view-classroom .cls-empty.hidden,
+#view-classroom .cls-endcard.hidden,
+#view-classroom .cls-viewport.hidden {
+    display: none;
+}
+
+#view-classroom .cls-stage {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    background: #131217;
+}
+
+#view-classroom .cls-viewport {
+    position: relative;
+    overflow: hidden;
+    border-radius: 10px;
+    background: #e7eaf0;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+}
+
+#view-classroom .cls-viewport iframe {
+    position: absolute;
+    top: 0;
+    left: 0;
+    border: 0;
+    transform-origin: top left;
+    display: block;
+}
+
+#view-classroom .cls-empty {
+    max-width: 560px;
+    padding: 32px;
+    text-align: center;
+    color: var(--tw-ink-2);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+}
+
+#view-classroom .cls-empty > i {
+    font-size: 34px;
+    color: var(--tw-accent);
+}
+
+#view-classroom .cls-empty h2 {
+    margin: 0;
+    font-size: 18px;
+    color: #F2EEE7;
+}
+
+#view-classroom .cls-empty p {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.7;
+    color: #B9B1A6;
+}
+
+#view-classroom .cls-empty-actions {
+    display: flex;
+    gap: 10px;
+    justify-content: center;
+    flex-wrap: wrap;
+    margin-top: 6px;
+}
+
+#view-classroom .cls-endcard {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding: 32px;
+    text-align: center;
+    background: rgba(12, 11, 15, 0.82);
+    color: #F4F1EA;
+    z-index: 2;
+}
+
+#view-classroom .cls-endcard > i {
+    font-size: 38px;
+    color: #7FD3A2;
+}
+
+#view-classroom .cls-endcard p {
+    margin: 0;
+    max-width: 560px;
+    font-size: 14px;
+    line-height: 1.7;
+    overflow-wrap: anywhere;
+}
+
+#view-classroom .cls-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 8px 20px;
+    background: var(--tw-surface);
+    border-top: 1px solid var(--tw-line);
+    flex-shrink: 0;
+    min-height: 40px;
+}
+
+#view-classroom .cls-hint {
+    font-size: 12px;
+    color: var(--tw-ink-2);
+}
+
+#view-classroom .tw-status {
+    margin: 0;
+    font-size: 12px;
+    color: var(--tw-ink-2);
+}
+
+#view-classroom .tw-status.is-error {
+    color: #C2673F;
+}
+
+@media (max-width: 720px) {
+    #view-classroom .cls-btn span {
+        display: none;
+    }
+    #view-classroom .cls-btn {
+        padding: 0 10px;
+    }
+}

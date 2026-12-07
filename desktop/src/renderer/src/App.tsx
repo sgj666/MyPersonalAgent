@@ -38,6 +38,7 @@ import ScoresPage from './pages/ScoresPage'
 import VideoPage from './pages/VideoPage'
 import BoardPage from './pages/BoardPage'
 import TeachingPage from './pages/TeachingPage'
+import ClassroomPage from './pages/ClassroomPage'
 import LogsPage from './pages/LogsPage'
 import AgentsPage from './pages/AgentsPage'
 import ArtifactsPage from './pages/ArtifactsPage'
@@ -350,6 +351,7 @@ const App: React.FC = () => {
             <Route path="/board" element={<BoardPage baseUrl={backend.baseUrl} />} />
             <Route path="/teaching" element={<TeachingPage />} />
             <Route path="/teaching/:tab" element={<TeachingPage />} />
+            <Route path="/classroom" element={<ClassroomPage />} />
             <Route path="/artifacts" element={<ArtifactsPage />} />
             <Route path="/knowledge" element={<KnowledgePage baseUrl={backend.baseUrl} />} />
             <Route path="/memory" element={<MemoryPage baseUrl={backend.baseUrl} />} />

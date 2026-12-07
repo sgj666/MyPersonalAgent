@@ -25,6 +25,9 @@ from channel.web.api.auth import (  # noqa: F401
     AuthCheckHandler, AuthLoginHandler, AuthLogoutHandler,
     McpOAuthCallbackHandler,
 )
+from channel.web.api.classroom import (  # noqa: F401
+    CLASSROOM_URLS, ClassroomRecordHandler,
+)
 from channel.web.api.channels import (  # noqa: F401
     ChannelsHandler, FeishuRegisterHandler, WeixinQrHandler,
 )
@@ -226,7 +229,7 @@ URLS = (
     '/api/scheduler/recipients', 'SchedulerRecipientsHandler',
     '/api/scheduler/instances', 'SchedulerInstancesHandler',
     # web.py wants flat pattern/handler pairs, not (pattern, handler) tuples.
-    *[part for pair in TEACHING_URLS + TEACHING_INSIGHTS_URLS for part in pair],
+    *[part for pair in TEACHING_URLS + TEACHING_INSIGHTS_URLS + CLASSROOM_URLS for part in pair],
     '/api/tasks', 'TasksHandler',
     '/api/tasks/update', 'TaskUpdateHandler',
     '/api/tasks/delete', 'TaskDeleteHandler',
@@ -259,7 +262,7 @@ URLS = (
     # can ever shadow an API route above -- which is also why the
     # settings view is /settings and not /config, a path the config
     # API already owns.
-    '/(?:home|board|teaching|classes|timetable|progress|homework|scores|video|agents|artifacts|settings|skills|memory|knowledge|channels|scheduler|logs)'
+    '/(?:home|board|teaching|classroom|classes|timetable|progress|homework|scores|video|agents|artifacts|settings|skills|memory|knowledge|channels|scheduler|logs)'
     '(?:/[a-z]+)?/?', 'ChatHandler',
     # A page the user put in the menu: /m/<item id>.
     '/m/[A-Za-z0-9_-]{1,40}/?', 'ChatHandler',

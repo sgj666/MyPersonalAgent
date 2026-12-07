@@ -51,6 +51,21 @@ def _title(value) -> str:
     return " ".join(str(value or "").split())[:TITLE_MAX]
 
 
+def _claim_pair(view: str, tab: str, seen_pairs: set) -> None:
+    """Refuse a second entry for one (view, tab).
+
+    One page appears once per tab: the five teaching tools are five entries
+    over the same view, but 教学工具's plan entry and a plan child are the same
+    place, and would light together and go to the same URL. When a container is
+    split into flat entries, its children must be removed in the same save --
+    this is the check that catches a half-done split.
+    """
+    if (view, tab) in seen_pairs:
+        where = f"{view}/{tab}" if tab else view
+        raise ValueError(f"repeated view and tab: {where}")
+    seen_pairs.add((view, tab))
+
+
 def _clean_child(raw: dict, seen_pairs: set) -> dict:
     """One tab of a page, shown under the entry that owns it."""
     if not isinstance(raw, dict):
@@ -59,9 +74,7 @@ def _clean_child(raw: dict, seen_pairs: set) -> dict:
     tab = str(raw.get("tab") or "")
     if not _VIEW_RE.match(view) or not _TAB_RE.match(tab):
         raise ValueError(f"bad child view or tab: {view!r}/{tab!r}")
-    if (view, tab) in seen_pairs:
-        raise ValueError(f"repeated view and tab: {view!r}/{tab!r}")
-    seen_pairs.add((view, tab))
+    _claim_pair(view, tab, seen_pairs)
     return {"view": view, "tab": tab, "title": _title(raw.get("title"))}
 
 
@@ -86,14 +99,18 @@ def _clean_item(raw: dict, seen_ids: set, seen_pairs: set) -> dict:
         # One page may appear once per tab -- the five teaching tools are five
         # entries over the same view -- but the same (view, tab) twice would be
         # two entries that light up together and go to the same place.
-        if not _VIEW_RE.match(view) or (tab and not _TAB_RE.match(tab)) or (view, tab) in seen_pairs:
-            raise ValueError(f"bad or repeated view and tab: {view!r}/{tab!r}")
-        seen_pairs.add((view, tab))
+        if not _VIEW_RE.match(view) or (tab and not _TAB_RE.match(tab)):
+            raise ValueError(f"bad view or tab: {view!r}/{tab!r}")
+        _claim_pair(view, tab, seen_pairs)
         item["view"] = view
         if tab:
             item["tab"] = tab
         item["hidden"] = bool(raw.get("hidden")) and view not in REQUIRED_VIEWS
         children = raw.get("children")
+        if tab and children:
+            # A tab entry's tools are its siblings; a submenu under it would
+            # repeat a tool that already has a flat entry of its own.
+            raise ValueError(f"a tab entry cannot own children: {view}/{tab}")
         if children is not None:
             if not isinstance(children, list):
                 raise ValueError("children must be a list")

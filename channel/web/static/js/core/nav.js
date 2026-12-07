@@ -10,6 +10,7 @@ const VIEW_META = {
     home:     { group: 'nav_teach',   page: 'menu_home' },
     board:    { group: 'nav_teach',   page: 'menu_board' },
     teaching: { group: 'nav_teach',   page: 'menu_teaching' },
+    classroom:{ group: 'nav_teach',   page: 'menu_classroom' },
     classes:  { group: 'nav_teach',   page: 'menu_classes' },
     timetable:{ group: 'nav_teach',   page: 'menu_timetable' },
     progress: { group: 'nav_teach',   page: 'menu_progress' },
@@ -206,6 +207,7 @@ function navigateTo(viewId, tab) {
     if (viewId === 'home') loadHomeView();
     else if (viewId === 'board') loadBoardView();
     else if (viewId === 'teaching') loadTeachingView(tab);
+    else if (viewId === 'classroom') loadClassroomView(tab);
     else if (viewId === 'classes') loadClassesView();
     else if (viewId === 'timetable') loadTimetableView();
     else if (viewId === 'progress') loadProgressView();

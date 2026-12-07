@@ -25,6 +25,19 @@ function _meEach(fn) {
     meDraft.groups.forEach(g => g.items.forEach(i => fn(i, g)));
 }
 
+/** Every (view, tab) in the draft, so a built-in added here cannot repeat one. */
+function _meUsedPairs() {
+    const used = new Set();
+    _meEach(i => {
+        if (i.type !== 'builtin' || !i.view) return;
+        used.add(_menuPair(i.view, i.tab));
+        (i.children || []).forEach(c => {
+            if (c && c.view) used.add(_menuPair(c.view, c.tab));
+        });
+    });
+    return used;
+}
+
 function _meFind(id) {
     for (const group of meDraft.groups) {
         const item = group.items.find(i => i.id === id);
@@ -103,7 +116,8 @@ function _meGroupHTML(group) {
 }
 
 function _meItemHTML(item) {
-    const known = item.type !== 'builtin' || !!MENU_BUILTINS[item.view];
+    const known = item.type !== 'builtin'
+        || (!!MENU_BUILTINS[item.view] && menuKnownTab(item.view, item.tab));
     const removable = item.type !== 'builtin' || !ME_DEFAULT_VIEWS.has(item.view);
     const required = item.type === 'builtin' && MENU_REQUIRED.includes(item.view);
     const placeholder = item.type === 'builtin' ? menuItemLabel(Object.assign({}, item, { title: '' })) : t('menu_item_title_ph');
@@ -271,7 +285,7 @@ function _meOpenAddPop(anchor, group) {
     document.getElementById('menu-editor-pop').onclick = (e) => {
         const choice = e.target.closest('[data-add],[data-view]');
         if (!choice) return;
-        if (choice.dataset.view) _meAdd(group, menuBuiltinItem(choice.dataset.view));
+        if (choice.dataset.view) _meAdd(group, menuBuiltinItem(choice.dataset.view, _meUsedPairs()));
         else if (choice.dataset.add === 'url') _meAdd(group, { id: _meId('m_'), type: 'url', title: '', icon: '', url: '', open: 'embed' });
         else _meOpenArtifactPop(anchor, group);
     };

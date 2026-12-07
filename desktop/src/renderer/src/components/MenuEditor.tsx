@@ -32,6 +32,7 @@ import {
   isFooterItem,
   itemIcon,
   itemLabel,
+  menuTabKnown,
   newMenuId,
 } from '../lib/menu'
 import type { ArtifactListItem, MenuDoc, MenuItem } from '../types'
@@ -392,7 +393,7 @@ const EditorDialog: React.FC = () => {
 
   const renderItem = (item: MenuItem) => {
     const builtin = item.type === 'builtin'
-    const known = !builtin || !!(item.view && MENU_BUILTINS[item.view])
+    const known = !builtin || !!(item.view && MENU_BUILTINS[item.view] && menuTabKnown(item.view, item.tab))
     const removable = !builtin || !MENU_DEFAULT_VIEWS.has(item.view || '')
     const required = builtin && MENU_REQUIRED.has(item.view || '')
     const Icon = itemIcon(item)

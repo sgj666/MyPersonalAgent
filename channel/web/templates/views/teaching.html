@@ -97,7 +97,7 @@
 
                                     <!-- 课件生成 -->
                                     <form id="teach-form-courseware" class="tw-form hidden" data-tool="courseware" role="tabpanel"
-                                          aria-labelledby="teaching-tab-courseware" onsubmit="twTeachSubmit('courseware', event)"
+                                          aria-labelledby="teaching-tab-courseware" onsubmit="twTeachCoursewareSubmit(event)"
                                           oninput="twTeachRefreshPreview()">
                                         <h2 data-i18n="tw_tool_courseware">课件生成</h2>
                                         <label class="tw-field">
@@ -126,11 +126,40 @@
                                             <span data-i18n="tw_f_slides">页数</span>
                                             <input id="teach-courseware-slides" name="slides" class="tw-input" type="number" min="5" max="60" value="15">
                                         </label>
+                                        <label class="tw-field">
+                                            <span data-i18n="tw_cw_outline">大纲 / 要点（可选）</span>
+                                            <textarea id="teach-courseware-outline" name="outline" class="tw-textarea" rows="4"
+                                                      placeholder="每行一页，标题 | 要点1；要点2&#10;例：周末计划 | be going to 结构；时间状语&#10;听力练习 | 抓住关键信息；完成表格"></textarea>
+                                        </label>
                                         <div class="tw-form-actions">
-                                            <button type="submit" class="tw-btn tw-btn-primary" data-i18n="tw_teach_generate">开始生成</button>
-                                            <span class="tw-hint" data-i18n="tw_teach_submit_hint">提交后进入对话，由 Agent 生成。</span>
+                                            <button type="submit" id="teach-courseware-generate" class="tw-btn tw-btn-primary"
+                                                    data-i18n="tw_cw_generate">直接生成课件</button>
+                                            <button type="button" class="tw-btn" onclick="twTeachSubmit('courseware', event)"
+                                                    data-i18n="tw_cw_chat">发送到对话</button>
+                                            <span class="tw-hint" data-i18n="tw_cw_hint">直接调用渲染器，产出可编辑 .pptx 与网页预览；没有大纲时按模板生成教学骨架。</span>
                                         </div>
                                     </form>
+
+                                    <div id="teach-courseware-result" class="tw-cw-result hidden">
+                                        <div class="tw-card-head">
+                                            <h2 data-i18n="tw_cw_done">课件已生成</h2>
+                                            <span id="teach-cw-meta" class="tw-hint"></span>
+                                        </div>
+                                        <div class="tw-cw-actions">
+                                            <button type="button" class="tw-btn" id="teach-cw-preview"
+                                                    onclick="twCoursewarePreview()" data-i18n="tw_cw_preview">预览</button>
+                                            <button type="button" class="tw-btn" id="teach-cw-download"
+                                                    onclick="twCoursewareDownload()" data-i18n="tw_cw_download">下载 PPTX</button>
+                                            <button type="button" class="tw-btn tw-btn-primary" id="teach-cw-classroom"
+                                                    onclick="twCoursewareClassroom()" data-i18n="tw_cw_classroom">课堂播放</button>
+                                        </div>
+                                        <div id="teach-cw-stage" class="tw-cw-stage hidden">
+                                            <iframe id="teach-cw-frame" title="课件预览"
+                                                    sandbox="allow-scripts allow-popups allow-forms allow-modals"
+                                                    referrerpolicy="no-referrer"></iframe>
+                                        </div>
+                                        <p id="teach-cw-warnings" class="tw-hint"></p>
+                                    </div>
 
                                     <!-- 作业卡片 -->
                                     <form id="teach-form-card" class="tw-form hidden" data-tool="card" role="tabpanel"

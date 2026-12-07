@@ -53,6 +53,16 @@ function twTeachSelectTool(tool) {
         const panel = document.getElementById('teach-form-' + id);
         if (panel) panel.classList.toggle('hidden', id !== tool);
     });
+    // The rendered result belongs to the courseware panel; leaving its tab
+    // takes the preview (and its load) with it.
+    if (tool !== 'courseware') {
+        const result = document.getElementById('teach-courseware-result');
+        if (result) result.classList.add('hidden');
+        const stage = document.getElementById('teach-cw-stage');
+        if (stage) stage.classList.add('hidden');
+        const frame = document.getElementById('teach-cw-frame');
+        if (frame) frame.removeAttribute('src');
+    }
     twTeachStatus('');
     twTeachRefreshPreview();
     // The tool is part of the destination: a reload or a shared link has to
@@ -154,6 +164,107 @@ function twTeachRefreshPreview() {
     const preview = document.getElementById('teach-prompt-preview');
     if (!preview) return;
     preview.value = twTeachBuildPrompt(twTeachTool);
+}
+
+// ---------------------------------------------------------------------
+// 课件: render straight to files
+// ---------------------------------------------------------------------
+// The prompt path below still exists (the 发送到对话 button), but the courseware
+// tab's primary action renders: POST /api/teaching/render turns the form into
+// an editable .pptx and a single-file HTML preview, both on this machine.
+
+let twCwResult = null;
+
+function twCoursewareSource() {
+    const values = twTeachValues('courseware');
+    return {
+        unit: values.unit || '',
+        template: values.template || '讲授',
+        pages: Number(values.slides) || 15,
+        outline: values.outline || '',
+    };
+}
+
+function twCoursewareFile(format) {
+    const files = (twCwResult && twCwResult.files) || [];
+    return files.find(f => f.format === format) || null;
+}
+
+function twCoursewareShow(data) {
+    twCwResult = data;
+    const html = twCoursewareFile('html');
+    const pptx = twCoursewareFile('pptx');
+    const stage = document.getElementById('teach-cw-stage');
+    const frame = document.getElementById('teach-cw-frame');
+    if (stage) stage.classList.add('hidden');
+    if (frame) frame.removeAttribute('src');
+    const meta = document.getElementById('teach-cw-meta');
+    if (meta) meta.textContent = t('tw_cw_pages').replace('{n}', String((html && html.pages) || 0));
+    const warnings = document.getElementById('teach-cw-warnings');
+    if (warnings) warnings.textContent = (data.warnings || []).join('；');
+    const preview = document.getElementById('teach-cw-preview');
+    const download = document.getElementById('teach-cw-download');
+    const classroom = document.getElementById('teach-cw-classroom');
+    if (preview) preview.disabled = !html;
+    if (download) download.disabled = !pptx;
+    if (classroom) classroom.disabled = !html;
+    const panel = document.getElementById('teach-courseware-result');
+    if (panel) {
+        panel.classList.remove('hidden');
+        panel.scrollIntoView({ block: 'nearest' });
+    }
+}
+
+function twTeachCoursewareSubmit(event) {
+    if (event) event.preventDefault();
+    const form = document.getElementById('teach-form-courseware');
+    if (form && typeof form.reportValidity === 'function' && !form.reportValidity()) return;
+    const btn = document.getElementById('teach-courseware-generate');
+    if (btn) btn.disabled = true;
+    twTeachStatus(t('tw_cw_generating'));
+    fetch('/api/teaching/render', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'deck', source: twCoursewareSource(), formats: ['pptx', 'html'] }),
+    })
+        .then(r => r.json())
+        .then(data => {
+            if (data.status !== 'success') throw new Error(data.message || t('tw_cw_failed'));
+            twTeachStatus(t('tw_cw_ready'));
+            twCoursewareShow(data);
+        })
+        .catch(err => twTeachStatus(err.message || t('tw_cw_failed'), true))
+        .finally(() => { if (btn) btn.disabled = false; });
+}
+
+function twCoursewarePreview() {
+    const html = twCoursewareFile('html');
+    const stage = document.getElementById('teach-cw-stage');
+    const frame = document.getElementById('teach-cw-frame');
+    if (!html || !stage || !frame) return;
+    const show = stage.classList.contains('hidden');
+    if (show) frame.src = html.preview_url;
+    stage.classList.toggle('hidden', !show);
+}
+
+function twCoursewareDownload() {
+    const pptx = twCoursewareFile('pptx');
+    if (!pptx) return;
+    if (typeof wsTriggerDownload === 'function') {
+        wsTriggerDownload(pptx.raw_url, pptx.file_name || 'courseware.pptx');
+    }
+}
+
+function twCoursewareClassroom() {
+    const html = twCoursewareFile('html');
+    if (!html) return;
+    const meta = (twCwResult && twCwResult.draft && twCwResult.draft.meta) || {};
+    classroomStart({
+        url: html.preview_url || html.raw_url,
+        path: html.path,
+        title: meta.title || twCoursewareSource().unit,
+        pages: html.pages,
+    });
 }
 
 function twTeachSubmit(tool, event) {

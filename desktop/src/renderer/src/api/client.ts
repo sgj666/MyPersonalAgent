@@ -104,6 +104,11 @@ export interface TeachingRenderFile {
   rel: string
   size: number
   pages?: number
+  /** Server-side URL that serves the file inline (HTML) or revalidates it. */
+  raw_url?: string
+  /** Directory-mounted preview URL, so relative assets in a deck resolve. */
+  preview_url?: string
+  file_name?: string
 }
 
 export interface TeachingRenderRequest {
@@ -121,6 +126,24 @@ export interface TeachingRenderRequest {
 export interface TeachingRenderResult {
   files: TeachingRenderFile[]
   warnings: string[]
+}
+
+/** POST /api/classroom/record: the record a finished class writes. */
+export interface ClassroomRecordRequest {
+  path: string
+  title: string
+  pages: number
+  page: number
+  started_at: string
+  ended_at: string
+  session_id?: string
+}
+
+export interface ClassroomRecordResult {
+  status: string
+  message?: string
+  indexed?: boolean
+  record?: { path: string; rel: string; title: string; pages: number; page: number; duration: string }
 }
 
 export interface TeachingRecentItem {
@@ -2074,6 +2097,11 @@ class ApiClient {
       files: Array.isArray(data.files) ? data.files : [],
       warnings: Array.isArray(data.warnings) ? data.warnings.map(String) : [],
     }
+  }
+
+  /** POST /api/classroom/record — one HTML record per finished class. */
+  async recordClassroom(req: ClassroomRecordRequest): Promise<ClassroomRecordResult> {
+    return this.teachingCall<ClassroomRecordResult>('/api/classroom/record', 'POST', req)
   }
 
   /** PUT /api/teaching/draft; answers the workspace-relative path it wrote. */

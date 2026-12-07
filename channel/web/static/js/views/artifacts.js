@@ -768,8 +768,9 @@ function _artRenderPreviewChrome(item) {
     document.getElementById('art-btn-reveal').classList.toggle('hidden', !item.exists || !wsCanReveal());
     document.getElementById('art-btn-download').classList.toggle('hidden', !item.exists);
     document.getElementById('art-btn-remove').classList.toggle('hidden', item.id == null);
-    document.getElementById('art-btn-pdf')
-        .classList.toggle('hidden', !(item.exists && /\.html?$/i.test(item.abs_path || '')));
+    const isHtml = item.exists && /\.html?$/i.test(item.abs_path || '');
+    document.getElementById('art-btn-pdf').classList.toggle('hidden', !isHtml);
+    document.getElementById('art-btn-classroom').classList.toggle('hidden', !isHtml);
 
     const parts = [];
     if (item.agent_id && _artMultiAgent()) {
@@ -851,6 +852,17 @@ function artDownloadSelected() {
 }
 
 /** The page's own print sheet, rendered by the server (Electron does this locally). */
+/** Play this page in the classroom; the period is recorded on exit. */
+function artPlayInClassroom() {
+    const item = artSelected;
+    if (!item || !item.exists || !/\.html?$/i.test(item.abs_path || '')) return;
+    classroomStart({
+        url: item.preview_url || item.raw_url,
+        path: item.abs_path,
+        title: _artName(item),
+    });
+}
+
 function artExportPdf() {
     const item = artSelected;
     if (!item || !item.exists || !item.abs_path) return;

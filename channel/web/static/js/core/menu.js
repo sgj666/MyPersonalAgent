@@ -13,6 +13,7 @@ const MENU_BUILTINS = {
     home:      { icon: 'fa-house',            label: 'menu_home' },
     board:     { icon: 'fa-table-columns',    label: 'menu_board' },
     teaching:  { icon: 'fa-pen-ruler',        label: 'menu_teaching' },
+    classroom: { icon: 'fa-chalkboard-user',  label: 'menu_classroom' },
     classes:   { icon: 'fa-users',            label: 'menu_classes' },
     timetable: { icon: 'fa-calendar-days',    label: 'menu_timetable' },
     progress:  { icon: 'fa-bars-progress',    label: 'menu_progress' },
@@ -44,7 +45,7 @@ const MENU_DEFAULT = [
     { id: 'daily', views: ['home'] },
     { id: 'chat',    views: ['chat', 'artifacts'] },
     { id: 'teach',   views: ['classes', 'timetable', 'progress', 'homework', 'scores',
-                             'video', 'teaching', 'board', 'knowledge'] },
+                             'video', 'teaching', 'board', 'knowledge', 'classroom'] },
     { id: 'manage',  views: ['agents', 'config', 'skills', 'memory', 'channels'] },
     { id: 'monitor', views: ['logs'] },
 ];
@@ -59,6 +60,12 @@ const MENU_TAB_META = {
         card:       { icon: 'fa-clone',         label: 'tw_tool_card' },
         advice:     { icon: 'fa-lightbulb',     label: 'tw_tool_advice' },
         schedule:   { icon: 'fa-calendar-days', label: 'tw_tool_schedule' },
+    },
+    // A page both clients have; the tab names the mode a saved menu may pick.
+    // An entry whose tab is not listed here is another client's page: it stays
+    // in the document and is skipped when the sidebar draws.
+    classroom: {
+        play: { icon: 'fa-chalkboard-user', label: 'cls_tab_play' },
     },
 };
 // The tabs a page opens with in the built-in menu, in the order the page shows
@@ -100,26 +107,49 @@ let menuPageKey = '';
 let _menuReadyResolve;
 const menuReady = new Promise(resolve => { _menuReadyResolve = resolve; });
 
-function _menuDefaultChildren(view) {
-    const tabs = MENU_DEFAULT_CHILDREN[view];
-    return tabs ? tabs.map(tab => ({ view: view, tab: tab, title: '' })) : null;
+/** A builtin entry's identity: one page may appear once per tab. */
+function _menuPair(view, tab) {
+    return view + '\u0000' + (tab || '');
 }
 
-function menuBuiltinItem(view) {
+/** Every (view, tab) the document already holds, children included. */
+function _menuUsedPairs(groups) {
+    const used = new Set();
+    (groups || []).forEach(g => (g.items || []).forEach(i => {
+        if (i.type !== 'builtin' || !i.view) return;
+        used.add(_menuPair(i.view, i.tab));
+        (i.children || []).forEach(c => {
+            if (c && c.view) used.add(_menuPair(c.view, c.tab));
+        });
+    }));
+    return used;
+}
+
+/** The submenu a page opens with, minus tabs another entry already owns. */
+function _menuDefaultChildren(view, used) {
+    const tabs = MENU_DEFAULT_CHILDREN[view];
+    if (!tabs) return null;
+    const kids = tabs
+        .filter(tab => !used || !used.has(_menuPair(view, tab)))
+        .map(tab => ({ view: view, tab: tab, title: '' }));
+    return kids.length ? kids : null;
+}
+
+function menuBuiltinItem(view, used) {
     const item = { id: view, type: 'builtin', view: view, title: '', icon: '', hidden: false };
-    const children = _menuDefaultChildren(view);
+    const children = _menuDefaultChildren(view, used);
     if (children) item.children = children;
     return item;
 }
 
-function _menuDefaultItem(view) {
-    return menuBuiltinItem(view);
+function _menuDefaultItem(view, used) {
+    return menuBuiltinItem(view, used);
 }
 
 /** The menu to draw: the saved one, plus any page this version added since. */
 function menuMerge(saved) {
     if (!saved || !Array.isArray(saved.groups) || !saved.groups.length) {
-        return { groups: MENU_DEFAULT.map(g => ({ id: g.id, title: '', items: g.views.map(_menuDefaultItem) })) };
+        return { groups: MENU_DEFAULT.map(g => ({ id: g.id, title: '', items: g.views.map(v => _menuDefaultItem(v)) })) };
     }
     const doc = {
         groups: saved.groups.map(g => ({
@@ -131,19 +161,50 @@ function menuMerge(saved) {
             }),
         })),
     };
+    // One (view, tab) is one entry. A document hand-edited into repeats keeps
+    // the first and drops the rest, so the sidebar cannot light two rows for
+    // the same place and the next save is accepted by clean_menu.
+    const seen = new Set();
+    doc.groups.forEach(g => {
+        g.items = g.items.filter(i => {
+            if (i.type !== 'builtin' || !i.view) return true;
+            const key = _menuPair(i.view, i.tab);
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+        });
+    });
+    // What the document already holds, read before any built-in set is filled
+    // in: once 教学工具 has been split into flat entries, a default submenu
+    // must not put those same tools back beside them.
+    const used = _menuUsedPairs(doc.groups);
     // A menu saved before a page grew tabs keeps its flat entry: give it the
-    // submenu this version draws, as a missing page is added below.
+    // submenu this version draws, minus the tabs already spoken for. A tab
+    // entry never gets a submenu -- its tabs are its siblings, not its
+    // children.
     doc.groups.forEach(g => g.items.forEach(i => {
-        if (i.type === 'builtin' && !Array.isArray(i.children) && MENU_DEFAULT_CHILDREN[i.view]) {
-            i.children = _menuDefaultChildren(i.view);
+        if (i.type !== 'builtin' || i.tab || Array.isArray(i.children) || !MENU_DEFAULT_CHILDREN[i.view]) return;
+        const children = _menuDefaultChildren(i.view, used);
+        if (children) {
+            i.children = children;
+            children.forEach(c => used.add(_menuPair(c.view, c.tab)));
         }
     }));
+    // Only an entry this console can draw counts as the page being present:
+    // a saved entry for another client's tab must not suppress the default
+    // entry here, or the page would disappear from this sidebar.
     const present = new Set();
-    doc.groups.forEach(g => g.items.forEach(i => { if (i.type === 'builtin') present.add(i.view); }));
+    doc.groups.forEach(g => g.items.forEach(i => {
+        if (i.type !== 'builtin' || !MENU_BUILTINS[i.view] || !menuKnownTab(i.view, i.tab)) return;
+        present.add(i.view);
+    }));
     MENU_DEFAULT.forEach(def => def.views.forEach(view => {
         if (present.has(view)) return;
         const home = doc.groups.find(g => g.id === def.id) || doc.groups[doc.groups.length - 1];
-        home.items.push(_menuDefaultItem(view));
+        const item = _menuDefaultItem(view, used);
+        home.items.push(item);
+        present.add(view);
+        if (item.children) item.children.forEach(c => used.add(_menuPair(c.view, c.tab)));
     }));
     return doc;
 }
@@ -174,14 +235,26 @@ function menuItemIcon(item) {
     return (typeof WS_KIND_ICONS !== 'undefined' && WS_KIND_ICONS[kind]) || 'fa-file';
 }
 
+/** Whether a tab of this page exists here; a page's own default needs no tab. */
+function menuKnownTab(view, tab) {
+    if (!tab) return true;
+    const meta = MENU_TAB_META[view];
+    // Only pages that declare tabs filter by them; on the rest the tab is
+    // meaningless and the route drops it, which is not a reason to hide.
+    return !meta || !!meta[tab];
+}
+
 /** Whether this console draws the entry: hidden pages and other clients' pages are skipped. */
 function menuShows(item) {
     if (item.type !== 'builtin') return true;
-    return !!MENU_BUILTINS[item.view] && !item.hidden;
+    if (!MENU_BUILTINS[item.view] || item.hidden) return false;
+    // A tab only the desktop has (teaching/dictation) would otherwise open on
+    // this console's default tool, which is not what the entry says.
+    return menuKnownTab(item.view, item.tab);
 }
 
 function menuShowsChild(child) {
-    return !!(child && MENU_BUILTINS[child.view]);
+    return !!(child && MENU_BUILTINS[child.view] && menuKnownTab(child.view, child.tab));
 }
 
 function menuChildMeta(child) {

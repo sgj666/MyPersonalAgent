@@ -47,6 +47,7 @@ import {
   Pen,
   Search,
   Presentation,
+  MonitorPlay,
   Copy,
   Volume2,
   Lightbulb,
@@ -67,6 +68,7 @@ export const MENU_BUILTINS: Record<string, { path: string; labelKey: string; ico
   video: { path: '/video', labelKey: 'menu_video', icon: Film },
   board: { path: '/board', labelKey: 'menu_board', icon: KanbanSquare },
   teaching: { path: '/teaching', labelKey: 'menu_teaching', icon: PencilRuler },
+  classroom: { path: '/classroom', labelKey: 'menu_classroom', icon: MonitorPlay },
   chat: { path: '/', labelKey: 'menu_chat', icon: MessageSquare },
   artifacts: { path: '/artifacts', labelKey: 'menu_artifacts', icon: Layers },
   agents: { path: '/agents', labelKey: 'menu_agents', icon: Users },
@@ -98,6 +100,19 @@ export const MENU_TEACHING_TOOLS: MenuTeachingTool[] = [
   { tab: 'schedule', labelKey: 'tw_tool_schedule', icon: CalendarDays },
 ]
 
+/** One mode of the classroom page a saved menu may name. */
+export interface MenuClassroomTool {
+  tab: string
+  labelKey: string
+  icon: LucideIcon
+}
+
+// The classroom is one page; the tab names the mode. A saved document that
+// names a mode this build lacks is skipped when the rail draws, never dropped.
+export const MENU_CLASSROOM_TOOLS: MenuClassroomTool[] = [
+  { tab: 'play', labelKey: 'cls_tab_play', icon: MonitorPlay },
+]
+
 /** A branch draws at most this many children; mirrors MAX_CHILDREN in channel/web/api/menu.py. */
 export const MENU_CHILDREN_MAX = 8
 
@@ -105,9 +120,35 @@ export function teachingTool(tab: string): MenuTeachingTool | undefined {
   return MENU_TEACHING_TOOLS.find((tool) => tool.tab === tab)
 }
 
-/** The five tools as nested entries of the 教学工具 page. */
-export function defaultTeachingChildren(): MenuChild[] {
-  return MENU_TEACHING_TOOLS.slice(0, MENU_CHILDREN_MAX).map((tool) => ({ view: 'teaching', tab: tool.tab }))
+export function classroomTool(tab: string): MenuClassroomTool | undefined {
+  return MENU_CLASSROOM_TOOLS.find((tool) => tool.tab === tab)
+}
+
+/**
+ * Whether this client has this tab of a page. No tab means the page's own
+ * default, which every page has. A page with tabs that this client does not
+ * know is another client's page (teaching/dictation is desktop-only).
+ */
+export function menuTabKnown(view: string, tab?: string): boolean {
+  if (!tab) return true
+  if (view === 'teaching') return !!teachingTool(tab)
+  if (view === 'classroom') return !!classroomTool(tab)
+  // Pages without tab semantics: the route drops the tab, which is not a
+  // reason to hide the entry.
+  return true
+}
+
+/** One (view, tab) pair; the document may hold each pair only once. */
+export function menuPairKey(view: string, tab?: string): string {
+  return `${view}\u0000${tab || ''}`
+}
+
+/** The five tools as nested entries of the 教学工具 page, minus tabs already used. */
+export function defaultTeachingChildren(used?: ReadonlySet<string>): MenuChild[] {
+  return MENU_TEACHING_TOOLS
+    .slice(0, MENU_CHILDREN_MAX)
+    .map((tool) => ({ view: 'teaching', tab: tool.tab }))
+    .filter((child) => !used || !used.has(menuPairKey(child.view, child.tab)))
 }
 
 // The built-in menu, drawn in these groups until the user saves their own.
@@ -128,7 +169,7 @@ export const MENU_DEFAULT: { id: string; views: string[] }[] = [
     // 作业 page is deliberately not in the rail any more: 教学工具 → 作业卡片 is
     // the way in, and two entries for the same job read as a conflict. It stays
     // registered in MENU_BUILTINS, so the menu editor can still add it back.
-    views: ['classes', 'timetable', 'progress', 'scores', 'video', 'teaching', 'board', 'knowledge'],
+    views: ['classes', 'timetable', 'progress', 'scores', 'video', 'teaching', 'board', 'knowledge', 'classroom'],
   },
   { id: 'manage', views: ['agents', 'config', 'skills', 'memory', 'channels'] },
   { id: 'monitor', views: ['logs'] },
@@ -203,59 +244,120 @@ export function builtinItem(view: string): MenuItem {
   return { id: view, type: 'builtin', view, title: '', icon: '', hidden: false }
 }
 
-/** The children a page draws: the document's own, or the built-in set when it has none. */
-function withChildren(item: MenuItem): MenuItem {
-  if (item.type !== 'builtin' || item.view !== 'teaching') return item
-  // A tab this client has no form for is kept, not dropped: the page falls
-  // back to its first tool, the same way it does for a web-console-only page.
-  const saved = (item.children || [])
-    .filter((child) => !!child && child.view === 'teaching' && !!child.tab)
-    .slice(0, MENU_CHILDREN_MAX)
-  return { ...item, children: saved.length ? saved : defaultTeachingChildren() }
+/** A built-in teaching container, with the default tools it does not already repeat. */
+function withDefaults(item: MenuItem, used: ReadonlySet<string>): MenuItem {
+  if (item.type !== 'builtin' || item.view !== 'teaching' || item.tab) return item
+  // Always an array, even when every tool already has a flat entry: an item
+  // without one would fall back to the full default set in itemChildren and
+  // put those tools back beside their flat entries.
+  return { ...item, children: defaultTeachingChildren(used) }
 }
 
-/** The nested entries an item draws: what the document carries, else the built-in set. */
+/**
+ * The nested entries an item draws. Tabs this client does not have are kept in
+ * the document but not drawn; a tab entry never opens a submenu, because its
+ * tools are its siblings once 教学工具 has been split into flat entries.
+ */
 export function itemChildren(item: MenuItem): MenuChild[] {
-  return withChildren(item).children || []
+  if (item.type !== 'builtin') return []
+  const saved = Array.isArray(item.children) ? item.children : null
+  if (!saved && item.view === 'teaching' && !item.tab) return defaultTeachingChildren()
+  return (saved || [])
+    .filter((child) => !!child && child.view === item.view && !!child.tab)
+    .filter((child) => !!MENU_BUILTINS[child.view] && menuTabKnown(child.view, child.tab))
+    .slice(0, MENU_CHILDREN_MAX)
 }
 
 export function childLabel(child: MenuChild): string {
   if (child.title) return child.title
   const tool = teachingTool(child.tab)
-  return tool ? t(tool.labelKey) : child.tab
+  if (tool) return t(tool.labelKey)
+  const mode = child.view === 'classroom' ? classroomTool(child.tab) : undefined
+  return mode ? t(mode.labelKey) : child.tab
 }
 
 export function childIcon(child: MenuChild): LucideIcon {
-  return teachingTool(child.tab)?.icon || Folder
+  const tool = teachingTool(child.tab)
+  if (tool) return tool.icon
+  return (child.view === 'classroom' ? classroomTool(child.tab)?.icon : undefined) || Folder
 }
 
 /** The built-in menu as a document. */
 export function defaultMenu(): MenuDoc {
+  const used = new Set<string>()
   return {
-    groups: MENU_DEFAULT.map((g) => ({ id: g.id, title: '', items: g.views.map((v) => withChildren(builtinItem(v))) })),
+    groups: MENU_DEFAULT.map((g) => ({
+      id: g.id,
+      title: '',
+      items: g.views.map((v) => {
+        const item = withDefaults(builtinItem(v), used)
+        item.children?.forEach((child) => used.add(menuPairKey(child.view, child.tab)))
+        return item
+      }),
+    })),
   }
 }
 
 /** The menu to draw: the saved one, plus any built-in page this version added since. */
 export function mergeMenu(saved: MenuDoc | null): MenuDoc {
   if (!saved || !Array.isArray(saved.groups) || !saved.groups.length) return defaultMenu()
-  const doc: MenuDoc = {
-    groups: saved.groups.map((g) => ({
-      id: g.id,
-      title: g.title || '',
-      items: (g.items || []).map((i) => withChildren({ ...i })),
-    })),
-  }
+  // What the document already holds, read before any built-in set is filled
+  // in: once 教学工具 has been split into flat entries, a default submenu must
+  // not put those same tools back beside them (duplicate (view, tab)).
+  const used = new Set<string>()
+  saved.groups.forEach((g) =>
+    (g.items || []).forEach((i) => {
+      if (i.type === 'builtin' && i.view) used.add(menuPairKey(i.view, i.tab))
+      ;(i.children || []).forEach((child) => child && child.view && used.add(menuPairKey(child.view, child.tab)))
+    })
+  )
+  // One (view, tab) is one entry: a hand-edited document that repeats one keeps
+  // the first, so the rail cannot light two rows for the same place and the
+  // next save is accepted by clean_menu.
+  const seen = new Set<string>()
+  const groups: MenuGroup[] = saved.groups.map((g) => ({
+    id: g.id,
+    title: g.title || '',
+    items: (g.items || [])
+      .filter((i) => {
+        if (i.type !== 'builtin' || !i.view) return true
+        const key = menuPairKey(i.view, i.tab)
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+      .map((i) => {
+        const item: MenuItem = { ...i }
+        if (Array.isArray(i.children)) item.children = i.children.map((child) => ({ ...child }))
+        // A menu saved before a page grew tabs keeps its flat entry: give it the
+        // submenu this version draws, minus the tabs already spoken for.
+        if (item.type === 'builtin' && !Array.isArray(item.children)) {
+          const filled = withDefaults(item, used)
+          filled.children?.forEach((child) => used.add(menuPairKey(child.view, child.tab)))
+          return filled
+        }
+        return item
+      }),
+  }))
+  // Only an entry this client can draw counts as the page being present: a
+  // saved entry for another client's tab must not suppress the default entry.
   const present = new Set<string>()
-  doc.groups.forEach((g) => g.items.forEach((i) => i.type === 'builtin' && i.view && present.add(i.view)))
+  groups.forEach((g) =>
+    g.items.forEach((i) => {
+      if (i.type === 'builtin' && i.view && MENU_BUILTINS[i.view] && menuTabKnown(i.view, i.tab)) present.add(i.view)
+    })
+  )
   for (const def of MENU_DEFAULT) {
     for (const view of def.views) {
       if (present.has(view)) continue
-      const home = doc.groups.find((g) => g.id === def.id) || doc.groups[doc.groups.length - 1]
-      home.items.push(withChildren(builtinItem(view)))
+      const home = groups.find((g) => g.id === def.id) || groups[groups.length - 1]
+      const item = withDefaults(builtinItem(view), used)
+      home.items.push(item)
+      present.add(view)
+      item.children?.forEach((child) => used.add(menuPairKey(child.view, child.tab)))
     }
   }
-  return doc
+  return { groups }
 }
 
 export function findItem(doc: MenuDoc, id: string): { group: MenuGroup; item: MenuItem } | null {
@@ -288,10 +390,13 @@ export function itemIcon(item: MenuItem): LucideIcon {
   return iconFor(item.file?.kind || 'file')
 }
 
-/** Whether the rail draws the entry: hidden pages, footer pages and pages only the web console has are skipped. */
+/** Whether the rail draws the entry: hidden pages, footer pages, pages only the web console has, and tabs this build lacks are skipped. */
 export function itemShows(item: MenuItem): boolean {
   if (item.type !== 'builtin') return true
-  return !!item.view && !!MENU_BUILTINS[item.view] && !item.hidden && !isFooterItem(item)
+  if (!item.view || !MENU_BUILTINS[item.view] || item.hidden || isFooterItem(item)) return false
+  // A tab only the web console has (a future classroom mode) would otherwise
+  // open this page on its default, which is not what the entry says.
+  return menuTabKnown(item.view, item.tab)
 }
 
 /** Where a built-in page leads; a teaching tool adds its `?tool=` selection. */

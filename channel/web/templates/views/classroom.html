@@ -1,0 +1,71 @@
+                <!-- ====================================================== -->
+                <!-- VIEW: Classroom                                         -->
+                <!-- Plays a rendered deck page by page. Entered from an     -->
+                <!-- artifact's 「课堂播放」 or from the courseware result;   -->
+                <!-- 退出 writes one record to the 产出 page.                -->
+                <!-- ====================================================== -->
+                <div id="view-classroom" class="view tw-view cls-view">
+                    <div class="cls-shell">
+                        <header class="cls-bar">
+                            <button type="button" id="cls-exit" class="cls-btn" onclick="classroomEnd()"
+                                    data-tip-key="cls_exit" data-tooltip-pos="bottom">
+                                <i class="fas fa-arrow-left" aria-hidden="true"></i>
+                                <span data-i18n="cls_exit">退出课堂</span>
+                            </button>
+                            <div class="cls-head">
+                                <h1 id="cls-title" data-i18n="cls_title">课堂</h1>
+                                <span id="cls-page" class="cls-page-count hidden"></span>
+                            </div>
+                            <div class="cls-actions">
+                                <button type="button" id="cls-annotate" class="cls-btn" onclick="classroomAnnotate()">
+                                    <i class="fas fa-pen-ruler" aria-hidden="true"></i>
+                                    <span data-i18n="cls_annotate">批注</span>
+                                </button>
+                                <button type="button" id="cls-prev" class="cls-btn" onclick="classroomStep(-1)"
+                                        aria-label="上一页">
+                                    <i class="fas fa-chevron-left" aria-hidden="true"></i>
+                                    <span data-i18n="cls_prev">上一页</span>
+                                </button>
+                                <button type="button" id="cls-next" class="cls-btn cls-btn-primary" onclick="classroomStep(1)"
+                                        aria-label="下一页">
+                                    <span data-i18n="cls_next">下一页</span>
+                                    <i class="fas fa-chevron-right" aria-hidden="true"></i>
+                                </button>
+                            </div>
+                        </header>
+
+                        <main id="cls-stage" class="cls-stage">
+                            <div id="cls-empty" class="cls-empty">
+                                <i class="fas fa-chalkboard-user" aria-hidden="true"></i>
+                                <h2 data-i18n="cls_empty_title">还没有打开的课堂</h2>
+                                <p data-i18n="cls_empty_hint">在「产出」里选一份课件或听写单，点「课堂播放」；课件生成后也可以直接进入课堂。</p>
+                                <div class="cls-empty-actions">
+                                    <button type="button" class="tw-btn tw-btn-primary" onclick="navigateTo('artifacts')"
+                                            data-i18n="cls_open_artifacts">打开产出</button>
+                                    <button type="button" class="tw-btn" onclick="navigateTo('teaching')"
+                                            data-i18n="cls_open_courseware">去生成课件</button>
+                                </div>
+                            </div>
+                            <div id="cls-viewport" class="cls-viewport hidden">
+                                <iframe id="cls-frame" title="课堂播放"
+                                        sandbox="allow-scripts allow-popups allow-forms allow-modals"
+                                        referrerpolicy="no-referrer"></iframe>
+                            </div>
+                            <div id="cls-endcard" class="cls-endcard hidden" role="status">
+                                <i class="fas fa-circle-check" aria-hidden="true"></i>
+                                <p id="cls-endcard-text"></p>
+                                <div class="cls-empty-actions">
+                                    <button type="button" class="tw-btn tw-btn-primary" onclick="classroomOpenArtifacts()"
+                                            data-i18n="cls_open_artifacts">打开产出</button>
+                                    <button type="button" class="tw-btn" onclick="navigateTo('home')"
+                                            data-i18n="cls_close">关闭</button>
+                                </div>
+                            </div>
+                        </main>
+
+                        <footer class="cls-foot">
+                            <p id="cls-status" class="tw-status" role="status"></p>
+                            <span class="cls-hint" data-i18n="cls_keys_hint">← → 翻页，Esc 退出</span>
+                        </footer>
+                    </div>
+                </div>

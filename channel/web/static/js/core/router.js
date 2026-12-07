@@ -25,6 +25,7 @@ const ROUTE_PATHS = {
     home:      'home',
     board:     'board',
     teaching:  'teaching',
+    classroom: 'classroom',
     classes:   'classes',
     timetable: 'timetable',
     progress:  'progress',
