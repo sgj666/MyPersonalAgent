@@ -21,20 +21,16 @@ hand; re-download from the official source if upgrading.
 | `highlightjs/styles/github{,-dark}.min.css`         | https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/                                | 11.9.0  |
 | `highlightjs/languages/{python,javascript,java,go,bash}.min.js` | https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/languages/                  | 11.9.0  |
 | `d3/d3.min.js`                                      | https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js (loaded lazily for the knowledge graph view)     | 7.x     |
+| `katex/katex.min.js`, `katex/katex.min.css`         | https://registry.npmjs.org/katex/-/katex-0.16.11.tgz (`dist/`)                                    | 0.16.11 |
+| `katex/contrib/mhchem.min.js`                       | same tarball (`dist/contrib/`)                                                                    | 0.16.11 |
+| `katex/fonts/*.woff2`                               | same tarball (`dist/fonts/`), woff2 only; woff/ttf dropped                                          | 0.16.11 |
+| `mermaid/mermaid.min.js`                            | https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js                                  | 11.17.2 |
+| `katex/LICENSE`, `mermaid/LICENSE`                  | upstream MIT licences                                                                             | -       |
 
 ## Runtime-loaded assets (not vendored)
 
-One asset is fetched from a CDN at runtime instead of being carried in-tree
-(per the review decision on #3221: mermaid is large and diagrams are an
-optional feature). It is version-pinned and verified by a subresource
-integrity (SRI) hash, so a tampered or silently-changed CDN build cannot run
-in the console; the same hash is baked into the loader in
-`static/js/core/markdown.js`. Consoles without internet access simply keep
-```` ```mermaid ```` blocks as plain code blocks.
-
-| Asset           | Source                                                        | Version | SRI (sha384)                                                                                   |
-| --------------- | ------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------- |
-| `mermaid.min.js` | https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js | 11.17.2 | `sha384-EOXBFmc3gx5mb+vn0vPvvGqACToJD24hhacX5Yx+8NUUQrHIle/Qi5Bg9o3zKwW2` |
+None. mermaid and KaTeX are vendored above; every console feature works with
+no internet access.
 
 Notes:
 
@@ -49,14 +45,19 @@ Notes:
 - `tailwind.min.js` is the official Tailwind Play CDN build (an in-browser JIT
   engine). It must be served as JS to keep the existing `tailwind.config = {}`
   customization working.
-- `mermaid.min.js` is the IIFE build (attaches `window.mermaid`; the ESM
-  build would need an import map). MIT licensed. Mermaid fences show as code
-  by default; `ensureMermaidLoaded()` in `static/js/core/markdown.js` injects
-  the script only when the user clicks Preview on one, so page loads never
-  download the ~3.5MB. It always renders with `securityLevel: 'strict'`
-  because message content is untrusted agent output. A failed load (offline,
-  blocked CDN, integrity mismatch) falls back to the code view and is retried
-  on the next Preview click.
+- `mermaid.min.js` is the esbuild bundle (attaches `window.mermaid`). MIT
+  licensed. Mermaid fences show as code by default; `ensureMermaidLoaded()` in
+  `static/js/core/markdown.js` loads the local file only when the user clicks
+  Preview on one, so page loads never parse the ~3.5MB. It always renders with
+  `securityLevel: 'strict'` because message content is untrusted agent output.
+  A parse failure falls back to the code view and is retried on the next
+  Preview click.
+- KaTeX 0.16.11 with mhchem renders `$…$`, `$$…$$`, `\ce{…}` and `\pu{…}` in
+  chat/artifact Markdown. The console loads `katex.min.js` before
+  `markdown.js`, whose inline rule calls `katex.renderToString`. PDF export
+  and generated teaching pages inline the same CSS/JS (fonts as base64 data
+  URIs) because a `file://` page cannot reach `/assets/vendor`; see
+  `agent/teaching/render/assets.py`.
 - One external script remains, in `channel/web/static/js/views/channels-wecom.js`:
   `wwcdn.weixin.qq.com/.../wecom-aibot-sdk` — Tencent requires the WeCom Bot
   SDK to be loaded from their CDN, and it is only fetched when the user opens

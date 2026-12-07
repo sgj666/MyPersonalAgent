@@ -164,6 +164,8 @@ export interface DictationSense {
 export interface DictationWord {
   word: string
   phonetic?: string
+  /** Readings the vocabulary list supplies for this word's Chinese, phrase → pinyin. */
+  pinyin?: Record<string, string>
   /** One word can be several parts of speech, each with its own meaning. */
   senses: DictationSense[]
   /** A sentence showing the word in use, embedded for offline review. */
@@ -183,6 +185,8 @@ export interface DictationDraft {
     /** dictation = write the English word; translation = give the Chinese meaning. */
     kind: DictationKind
     mode: DictationMode
+    /** Show pinyin above the Chinese text; the page keeps the same layout when off. */
+    ruby?: boolean
   }
   words: DictationWord[]
 }
@@ -368,6 +372,13 @@ export function normalizeDictation(raw: unknown): DictationDraft | null {
         : [{ pos: str(row.pos).trim(), meaning: str(row.meaning).trim() }].filter((sense) => sense.pos || sense.meaning)
       const out: DictationWord = { word: str(row.word).trim(), senses, on: row.on !== false }
       if (str(row.phonetic).trim()) out.phonetic = str(row.phonetic).trim()
+      if (isRecord(row.pinyin)) {
+        const readings: Record<string, string> = {}
+        for (const [phrase, reading] of Object.entries(row.pinyin)) {
+          if (str(reading).trim()) readings[phrase] = str(reading).trim()
+        }
+        if (Object.keys(readings).length) out.pinyin = readings
+      }
       if (str(row.example).trim()) out.example = str(row.example).trim()
       const exampleZh = str(row.exampleZh ?? row.example_zh).trim()
       if (exampleZh) out.exampleZh = exampleZh
@@ -385,6 +396,7 @@ export function normalizeDictation(raw: unknown): DictationDraft | null {
       date: str(meta.date),
       kind: meta.kind === 'translation' ? 'translation' : 'dictation',
       mode: meta.mode === 'en' ? 'en' : 'zh',
+      ruby: meta.ruby === true || meta.pinyin === true,
     },
     words,
   }

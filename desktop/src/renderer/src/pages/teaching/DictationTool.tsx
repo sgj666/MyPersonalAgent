@@ -67,6 +67,7 @@ const DictationTool: React.FC = () => {
   const [title, setTitle] = useState('')
   const [kind, setKind] = useState<DictationKind>('dictation')
   const [mode, setMode] = useState<DictationMode>('zh')
+  const [ruby, setRuby] = useState(false)
   const [words, setWords] = useState<DictationWord[]>([])
   const [hydrated, setHydrated] = useState(false)
   const [pasting, setPasting] = useState(false)
@@ -119,6 +120,7 @@ const DictationTool: React.FC = () => {
                 date: '',
                 kind: saved.kind === 'translation' ? 'translation' : 'dictation',
                 mode: saved.mode === 'en' ? 'en' : 'zh',
+                ruby: saved.ruby === true,
               },
               words: saved.words,
             })
@@ -131,6 +133,7 @@ const DictationTool: React.FC = () => {
           if (typeof saved.title === 'string' && saved.title) setTitle(saved.title)
           setKind(saved.kind === 'translation' ? 'translation' : 'dictation')
           setMode(saved.mode === 'en' ? 'en' : 'zh')
+          setRuby(saved.ruby === true)
         }
       }
     } catch {
@@ -145,11 +148,11 @@ const DictationTool: React.FC = () => {
   useEffect(() => {
     if (source.demo || !hydrated) return
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ book, unit, title, kind, mode, words }))
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ book, unit, title, kind, mode, ruby, words }))
     } catch {
       // Private mode / quota: the page still works without the memory.
     }
-  }, [book, unit, title, kind, mode, words, hydrated, source.demo])
+  }, [book, unit, title, kind, mode, ruby, words, hydrated, source.demo])
 
   // The teacher's own textbook fills the empty field once.
   useEffect(() => {
@@ -178,11 +181,12 @@ const DictationTool: React.FC = () => {
             date: todayISO(),
             kind,
             mode,
+            ruby,
           },
           words: printable,
         }
       : null
-  }, [words, title, book, unit, kind, kindName, mode])
+  }, [words, title, book, unit, kind, kindName, mode, ruby])
 
   const filledWords = words.filter(filled)
   const chosen = selected(words)
@@ -229,6 +233,7 @@ const DictationTool: React.FC = () => {
     setTitle(parsed.meta.title || '')
     setKind(parsed.meta.kind)
     setMode(parsed.meta.mode)
+    setRuby(parsed.meta.ruby === true)
   }
 
   const saveDraftQuietly = async (next: DictationDraft) => {
@@ -496,6 +501,12 @@ const DictationTool: React.FC = () => {
               if (!title.trim()) setTitle(defaultTitle())
             }}
           />
+        </BarField>
+        <BarField label={t('twt_dict_ruby')}>
+          <label className="twt-dict-all">
+            <input type="checkbox" checked={ruby} onChange={(e) => setRuby(e.target.checked)} />
+            <span>{t('twt_dict_ruby_hint')}</span>
+          </label>
         </BarField>
         <BarField label={t('twt_dict_words')}>
           <span className="twt-dict-bar-actions">

@@ -9,6 +9,7 @@
          See channel/web/static/vendor/README.md for sources & versions. -->
     <link rel="stylesheet" href="/assets/vendor/fontawesome/css/all.min.css">
     <link rel="stylesheet" href="/assets/vendor/fonts/inter/inter.css">
+    <link rel="stylesheet" href="/assets/vendor/katex/katex.min.css">
     <script src="/assets/vendor/tailwind/tailwind.min.js"></script>
     <script src="/assets/vendor/markdown-it/markdown-it.min.js"></script>
     <link id="hljs-light" rel="stylesheet" href="/assets/vendor/highlightjs/styles/github.min.css">
@@ -246,6 +247,9 @@
     <script defer src="/assets/js/core/theme.js"></script>
     <script defer src="/assets/js/core/themes.js"></script>
     <script defer src="/assets/js/core/utils.js"></script>
+    <!-- Formula typesetting before markdown.js: its inline rule calls window.katex. -->
+    <script defer src="/assets/vendor/katex/katex.min.js"></script>
+    <script defer src="/assets/vendor/katex/contrib/mhchem.min.js"></script>
     <script defer src="/assets/js/core/markdown.js"></script>
     <script defer src="/assets/js/core/confirm.js"></script>
     <script defer src="/assets/js/core/notify.js"></script>

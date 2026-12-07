@@ -18,6 +18,7 @@ import threading
 
 import web
 
+from agent.teaching.render import assets
 from channel.web.api.files import _is_path_allowed
 from channel.web.core._common import _require_auth
 from common.log import logger
@@ -39,6 +40,36 @@ def _pdf_name(file_path: str) -> str:
     return os.path.splitext(os.path.basename(file_path))[0] + ".pdf"
 
 
+def _prepare(page) -> None:
+    """Give the page its formula and diagram renderers, then wait for them.
+
+    A page the renderer generated already carries its bundles and has set the
+    ``mathDone`` marker. A hand-written or older page has neither, so the same
+    vendored files are injected here: the PDF then matches what a browser
+    shows, instead of printing ``$x^2$`` as text.
+    """
+    if page.evaluate("() => document.documentElement.dataset.mathDone !== '1'"):
+        page.add_style_tag(content=assets.katex_css())
+        page.add_script_tag(content=assets.katex_js())
+        page.add_script_tag(content=assets.mhchem_js())
+        page.evaluate(assets.MATH_JS)
+    wants_mermaid = page.evaluate(
+        "() => document.documentElement.dataset.mermaidDone !== '1' && "
+        "document.querySelector('.mermaid, pre > code[class*=\"language-mermaid\"]') !== null"
+    )
+    if wants_mermaid:
+        if not page.evaluate("() => Boolean(window.mermaid)"):
+            page.add_script_tag(content=assets.mermaid_js())
+        page.evaluate(assets.MERMAID_JS)
+        page.wait_for_function(
+            "() => ['1', 'failed'].includes(document.documentElement.dataset.mermaidDone)",
+            timeout=10_000,
+        )
+    # The KaTeX faces are loaded by CSS; printing before they arrive shifts
+    # every formula.
+    page.evaluate("async () => { if (document.fonts && document.fonts.ready) await document.fonts.ready; }")
+
+
 def _render(file_path: str, with_answers: bool) -> bytes:
     from playwright.sync_api import sync_playwright
 
@@ -53,6 +84,7 @@ def _render(file_path: str, with_answers: bool) -> bytes:
                 page.evaluate(
                     "cls => document.body.classList.add(cls)", _ANSWERS_CLASS
                 )
+            _prepare(page)
             # pdf() renders with print media, which is the sheet the page defines
             # for paper; print_background keeps the tinted word cards.
             return page.pdf(

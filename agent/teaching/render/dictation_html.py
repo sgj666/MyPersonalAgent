@@ -14,6 +14,8 @@ Everything is inline: no fonts, scripts, or audio from the network.
 import json
 from html import escape
 
+from agent.teaching.render import assets, pinyin
+
 MAX_WORDS = 120
 
 
@@ -60,6 +62,8 @@ def validate_dictation(draft):
             'example': _text(row.get('example'), 300),
             'exampleZh': _text(row.get('exampleZh') or row.get('example_zh'), 300),
             'on': row.get('on') is not False,
+            # Readings the vocabulary list supplies for this word's Chinese.
+            'pinyin': pinyin.normalize_glossary(row.get('pinyin')),
         })
     meta = draft.get('meta') if isinstance(draft.get('meta'), dict) else {}
     book = _text(meta.get('book'), 80)
@@ -69,7 +73,9 @@ def validate_dictation(draft):
     title = _text(meta.get('title'), 100) or ' '.join(p for p in (book, unit, '单词听写') if p)
     return {'version': 1, 'meta': {'title': title, 'book': book, 'unit': unit,
                                    'date': _text(meta.get('date'), 20),
-                                   'kind': kind, 'mode': mode},
+                                   'kind': kind, 'mode': mode,
+                                   'ruby': bool(meta.get('ruby') or meta.get('pinyin')),
+                                   'pinyin_glossary': pinyin.normalize_glossary(meta.get('pinyin_glossary'))},
             'words': words}
 
 
@@ -371,6 +377,14 @@ PLAYER = """
 
   function item() { return DATA[state.order[state.i]] || DATA[0]; }
 
+  /** The server already escaped the meaning; `html` adds only <ruby> readings. */
+  function meaningNode(sense) {
+    var span = document.createElement('span');
+    span.className = 'meaning';
+    span.innerHTML = sense.html || '';
+    return span;
+  }
+
   function render() {
     var word = item();
     var total = state.order.length;
@@ -399,7 +413,7 @@ PLAYER = """
           pos.textContent = sense.pos;
           line.appendChild(pos);
         }
-        line.appendChild(document.createTextNode(sense.meaning || '—'));
+        line.appendChild(meaningNode(sense));
         aSenses.appendChild(line);
       });
       if (!word.senses.length) aSenses.textContent = '（未填中文释义）';
@@ -422,7 +436,7 @@ PLAYER = """
           pos.textContent = sense.pos;
           line.appendChild(pos);
         }
-        line.appendChild(document.createTextNode(sense.meaning || '—'));
+        line.appendChild(meaningNode(sense));
         aSenses.appendChild(line);
       });
       aSenses.hidden = state.mode === 'zh' || !word.senses.length;
@@ -506,7 +520,7 @@ PLAYER = """
       }
       var mean = document.createElement('span');
       mean.className = 'mean';
-      mean.textContent = sense.meaning || '—';
+      mean.innerHTML = sense.html || '';
       line.appendChild(mean);
       promptZh.appendChild(line);
     });
@@ -878,7 +892,7 @@ PLAYER = """
         pos.textContent = sense.pos;
         line.appendChild(pos);
       }
-      line.appendChild(document.createTextNode(sense.meaning || '—'));
+      line.appendChild(meaningNode(sense));
       answersSenses.appendChild(line);
     });
     fillExample(word.example, word.word);
@@ -1254,6 +1268,24 @@ PLAYER = """
   $('audio-note').textContent = hasAudio
     ? '标准发音已内置，断网也能播放。'
     : '当前是预览，未预载标准发音；保存后在浏览器打开即可离线播放。';
+  var rubyBtn = $('ruby-toggle');
+  try {
+    var savedRuby = localStorage.getItem('dictation-ruby');
+    if (savedRuby === '0' || savedRuby === '1') setRuby(savedRuby === '1');
+  } catch (_) {}
+  if (rubyBtn) {
+    rubyBtn.addEventListener('click', function () {
+      setRuby(document.body.classList.contains('ruby-off'));
+    });
+  }
+
+  function setRuby(on) {
+    document.body.classList.toggle('ruby-off', !on);
+    document.body.classList.toggle('ruby-on', on);
+    if (rubyBtn) rubyBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    try { localStorage.setItem('dictation-ruby', on ? '1' : '0'); } catch (_) {}
+  }
+
   buildOrder();
   render();
 })();
@@ -1279,6 +1311,17 @@ def render_dictation_html(draft, audio=None):
     kind = meta['kind']
     mode = meta['mode']
     subtitle = ' · '.join(part for part in (meta['book'], meta['unit']) if part)
+    ruby = meta['ruby']
+    glossary = dict(meta['pinyin_glossary'])
+    for word in words:
+        glossary.update(word['pinyin'])
+    if ruby and not glossary and not pinyin.available():
+        warnings.append('未安装 pypinyin，也没有词表拼音，注音已跳过')
+        ruby = False
+
+    def annotate(value):
+        """Chinese with readings; every other character escaped exactly as before."""
+        return pinyin.ruby_text(value, glossary) if ruby else escape(value)
 
     from agent.teaching.render.dictation_audio import read_text
 
@@ -1287,6 +1330,7 @@ def render_dictation_html(draft, audio=None):
         senses = [{
             'pos': sense['pos'],
             'meaning': sense['meaning'],
+            'html': annotate(sense['meaning'] or '—'),
             'read': read_text(sense),
             'zhAudio': audio.get('zh:' + read_text(sense), ''),
         } for sense in word['senses']]
@@ -1302,16 +1346,16 @@ def render_dictation_html(draft, audio=None):
         return ' '.join(part for part in (sense['pos'], sense['meaning']) if part)
 
     def print_row(number, word):
-        chinese = '<br>'.join(escape(sense_line(s)) for s in word['senses']) or '（未填中文释义）'
-        chinese_line = '；'.join(sense_line(s) for s in word['senses']) or '（未填中文释义）'
+        chinese = '<br>'.join(annotate(sense_line(s)) for s in word['senses']) or '（未填中文释义）'
+        chinese_line = '；'.join(annotate(sense_line(s)) for s in word['senses']) or '（未填中文释义）'
         if kind == 'translation':
             # English is the question; the Chinese senses are the answer.
-            answer = f'<span class="ans">{escape(chinese_line)}</span>'
+            answer = f'<span class="ans">{chinese_line}</span>'
             prompt = f'<span class="p p-en">{escape(word["word"])}</span>'
         else:
             answer = (f'<span class="ans">{escape(word["word"])}'
                       f'{" " + escape(word["phonetic"]) if word["phonetic"] else ""}'
-                      f'{"；" + escape(chinese_line) if word["senses"] else ""}</span>')
+                      f'{"；" + chinese_line if word["senses"] else ""}</span>')
             prompt = '<span class="p p-en"></span>'
         return (f'<li><span class="no">{number}</span><span class="cell">'
                 f'<span class="p p-zh">{chinese}</span>{prompt}'
@@ -1343,8 +1387,14 @@ def render_dictation_html(draft, audio=None):
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{escape(meta['title'])}</title>
 <style>{CSS}</style>
+<style>ruby{{ruby-position:over;ruby-align:center}}
+rt{{font-family:var(--sans);font-size:.52em;font-weight:400;line-height:1.1;color:var(--ink-2);letter-spacing:.01em}}
+body.ruby-off rt{{visibility:hidden}}
+.print-sheet rt{{font-size:.55em;color:#777}}
+#ruby-toggle{{width:auto;min-width:36px;padding:0 10px;font-size:13px;font-weight:700}}
+#ruby-toggle[aria-pressed="false"]{{color:var(--ink-3);border-color:var(--line)}}</style>
 </head>
-<body class="kind-{kind} mode-{mode}">
+<body class="kind-{kind} mode-{mode}{' ruby-on' if ruby else ''}">
 <div class="app">
   <header class="top">
     <div>
@@ -1359,6 +1409,7 @@ def render_dictation_html(draft, audio=None):
         <button type="button" class="mode-btn" data-mode="en">英文听写</button>
       </div>
       <button type="button" class="icon-btn" id="settings-btn" aria-label="设置">{ICONS['gear']}</button>
+      {f'<button type="button" class="icon-btn ruby-btn" id="ruby-toggle" aria-pressed="{str(ruby).lower()}" aria-label="拼音注音">注音</button>' if ruby else ''}
       <button type="button" class="icon-btn" id="fullscreen" aria-label="全屏">{ICONS['full']}</button>
     </div>
   </header>
@@ -1485,7 +1536,7 @@ def render_dictation_html(draft, audio=None):
   <div class="head">
     <h1>{escape(meta['title'])}</h1>
     <p>{escape(subtitle)} · 共 {len(words)} 词</p>
-    {f'<p class="print-hint">看英文，写出中文意思。</p>' if kind == 'translation' else ''}
+    {'<p class="print-hint">看英文，写出中文意思。</p>' if kind == 'translation' else ''}
   </div>
   <ol>{print_rows}</ol>
 </section>
@@ -1495,6 +1546,7 @@ def render_dictation_html(draft, audio=None):
 <script type="application/json" id="dict-data">{payload}</script>
 <script type="application/json" id="dict-meta">{meta_payload}</script>
 <script>{PLAYER.replace("'MODE'", f"'{mode}'")}</script>
+{assets.page_assets(draft)}
 </body>
 </html>"""
     return {'html': html, 'pages': 1, 'warnings': warnings}

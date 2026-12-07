@@ -32,7 +32,8 @@ def test_the_player_holds_one_word_at_a_time_and_carries_both_audio_slots():
     html = render_dictation_html(spec())['html']
     words = payload(html)
     assert [word['word'] for word in words] == ['visit', 'see a film']
-    assert words[0]['senses'] == [{'pos': 'v.', 'meaning': '参观；拜访', 'read': '动词 参观；拜访', 'zhAudio': ''}]
+    assert words[0]['senses'] == [{'pos': 'v.', 'meaning': '参观；拜访', 'html': '参观；拜访',
+                                    'read': '动词 参观；拜访', 'zhAudio': ''}]
     assert words[0]['enAudio'] == ''
     # One card, one prompt, one answer block: the class sees a single word.
     assert 'id="prompt-zh"' in html and 'id="a-word"' in html

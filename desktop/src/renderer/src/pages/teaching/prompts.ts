@@ -119,7 +119,7 @@ export const dictationPrompt = (p: DictationParams): string =>
   ask(
     'word-dictation',
     p,
-    '只出本单元词表：按 Dictation JSON 契约输出一个 ```json 代码块（meta + words[{word, phonetic, senses:[{pos, meaning}], example, example_zh}]），不要生成 HTML。'
+    '只出本单元词表：按 Dictation JSON 契约输出一个 ```json 代码块（meta + words[{word, phonetic, senses:[{pos, meaning}], example, example_zh, pinyin}]）；中文释义里有多音字时，在该词的 pinyin 里给出词内读音（如 {"银行": "yín háng"}），没有把握就省略；不要生成 HTML。'
   )
 
 export interface ScheduleParams {

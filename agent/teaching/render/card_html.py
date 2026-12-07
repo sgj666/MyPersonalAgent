@@ -8,6 +8,7 @@ from html import escape
 
 from agent.tools.pptx.scene import wrap
 from agent.tools.pptx.validation import validate_card
+from agent.teaching.render import assets
 from agent.teaching.render.deck_html import FONT
 
 # basic / advanced / challenge, as students read them.
@@ -176,7 +177,7 @@ def render_card_html(draft, format='group', answer=False):
 
     css = card_css(format, geo)
     html = (f'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>{escape(meta["title"])}</title>'
-            f'<style>{css}</style></head><body>{"".join(output)}</body></html>')
+            f'<style>{css}</style></head><body>{"".join(output)}{assets.page_assets(draft)}</body></html>')
     return {'html': html, 'pages': len(pages), 'warnings': warnings}
 
 

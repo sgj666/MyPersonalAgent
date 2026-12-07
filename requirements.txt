@@ -35,6 +35,8 @@ dashscope
 
 # standard pronunciation for 单词听写 (Microsoft neural voices, no key)
 edge-tts>=7.0.0
+# pinyin readings above the Chinese on a dictation sheet (词表 overrides it)
+pypinyin>=0.53.0
 
 # feishu
 lark-oapi>=1.5.5

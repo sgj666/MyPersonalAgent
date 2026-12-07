@@ -149,7 +149,89 @@ function createMd() {
     return md;
 }
 
+
+// =====================================================================
+// Math (KaTeX + mhchem, vendored)
+// =====================================================================
+// `$…$`/`$$…$$`, `\(…\)`/`\[…\]` and bare `\ce{…}`/`\pu{…}` become KaTeX
+// before markdown emphasis can reinterpret `_` or `*`. The rule sits ahead of
+// `escape`, so the backslash in `\ce` survives; code spans still win because
+// their rule is tried first at the backtick.
+function registerMath(md) {
+    function findBrace(src, start, end) {
+        var depth = 0;
+        for (var i = start; i < end; i++) {
+            if (src[i] === '\\') { i++; continue; }
+            if (src[i] === '{') depth++;
+            else if (src[i] === '}') { depth--; if (!depth) return i; }
+        }
+        return -1;
+    }
+    function mathInline(state, silent) {
+        var src = state.src, pos = state.pos, max = state.posMax, tex = '', display = false, end = -1;
+        if (src.charCodeAt(pos) === 0x5c) {
+            if (src.startsWith('\\ce{', pos) || src.startsWith('\\pu{', pos)) {
+                end = findBrace(src, pos + 3, max);
+                if (end < 0) return false;
+                tex = src.slice(pos, end + 1);
+            } else if (src.startsWith('\\(', pos) || src.startsWith('\\[', pos)) {
+                display = src.charAt(pos + 1) === '[';
+                var closer = display ? '\\]' : '\\)';
+                var close = src.indexOf(closer, pos + 2);
+                if (close < 0) return false;
+                tex = src.slice(pos + 2, close);
+                end = close + 1;
+            } else {
+                return false;
+            }
+        } else if (src.charCodeAt(pos) === 0x24) {
+            if (src.charCodeAt(pos + 1) === 0x24) {
+                var closeDouble = src.indexOf('$$', pos + 2);
+                if (closeDouble < 0) return false;
+                tex = src.slice(pos + 2, closeDouble);
+                display = true;
+                end = closeDouble + 1;
+            } else {
+                var closeSingle = -1;
+                for (var i = pos + 1; i < max; i++) {
+                    if (src.charAt(i) === '\\') { i++; continue; }
+                    if (src.charAt(i) === '$') { closeSingle = i; break; }
+                    if (src.charAt(i) === '\n') return false;
+                }
+                // "US$ 5" is money: both sides of the pair must hug the delimiters.
+                if (closeSingle < 0 || /\s/.test(src.charAt(pos + 1)) || /\s/.test(src.charAt(closeSingle - 1))) return false;
+                tex = src.slice(pos + 1, closeSingle);
+                end = closeSingle;
+            }
+        } else {
+            return false;
+        }
+        if (silent) return true;
+        var token = state.push('math_inline', 'math', 0);
+        token.content = tex;
+        token.meta = { display: display };
+        state.pos = end + 1;
+        return true;
+    }
+    md.inline.ruler.before('escape', 'math_inline', mathInline);
+    md.renderer.rules.math_inline = function(tokens, idx) {
+        var token = tokens[idx];
+        var katex = window.katex;
+        if (!katex) return escapeHtml(token.content);
+        try {
+            return katex.renderToString(token.content, {
+                displayMode: Boolean(token.meta && token.meta.display),
+                throwOnError: false, strict: false, trust: false,
+            });
+        } catch (e) {
+            return escapeHtml(token.content);
+        }
+    };
+}
+
 const md = createMd();
+registerMath(md);
+
 
 const VIDEO_EXT_RE = /\.(?:mp4|webm|mov|avi|mkv)$/i;  // tested against URL without query string
 const IMAGE_EXT_RE = /\.(?:jpg|jpeg|png|gif|webp|bmp|svg)$/i;  // tested against URL without query string
@@ -330,27 +412,22 @@ function _addCodeBlockHeaders(container) {
 // =====================================================================
 // Mermaid Diagrams
 // =====================================================================
-// mermaid is fetched at runtime instead of being vendored in-tree (review
-// decision on #3221): a version-pinned jsdelivr URL, verified by a
-// subresource integrity hash so a tampered or silently-changed CDN build
-// never runs in the console. The matching hash is registered in
-// static/vendor/README.md. Consoles without internet access never load it
-// and simply keep plain code blocks.
-const MERMAID_CDN_URL = 'https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js';
-const MERMAID_SRI_HASH = 'sha384-EOXBFmc3gx5mb+vn0vPvvGqACToJD24hhacX5Yx+8NUUQrHIle/Qi5Bg9o3zKwW2';
+// mermaid is vendored under static/vendor/mermaid and loaded from this origin
+// on the first Preview click, so diagrams work with no internet at all (the
+// console must run in an air-gapped classroom). The ~3.5 MB build is still
+// deferred until a diagram is actually previewed.
+const MERMAID_LOCAL_URL = '/assets/vendor/mermaid/mermaid.min.js';
 
 let _mermaidLoadPromise = null;
 
 function ensureMermaidLoaded() {
     // Injected only on the first Preview click, so page loads never fetch the
-    // ~3.5MB build. The integrity hash pins mermaid@11.17.2; SRI needs CORS.
+    // ~3.5MB build.
     if (window.mermaid) return Promise.resolve(window.mermaid);
     if (_mermaidLoadPromise) return _mermaidLoadPromise;
     _mermaidLoadPromise = new Promise((resolve, reject) => {
         const script = document.createElement('script');
-        script.src = MERMAID_CDN_URL;
-        script.integrity = MERMAID_SRI_HASH;
-        script.crossOrigin = 'anonymous';
+        script.src = MERMAID_LOCAL_URL;
         script.async = true;
         script.onload = () => resolve(window.mermaid);
         script.onerror = () => {

@@ -4,8 +4,11 @@ from html import escape
 from pathlib import Path
 
 from agent.tools.pptx.scene import deck_scenes, table_cells
+from agent.teaching.render import assets
 
-FONT = '"PingFang SC","Microsoft YaHei",sans-serif'
+# WenQuanYi is the CJK face the Docker image installs; without it a
+# headless PDF render falls back to tofu for Chinese.
+FONT = '"PingFang SC","Microsoft YaHei","WenQuanYi Zen Hei",sans-serif'
 
 
 def _geometry(element):
@@ -53,7 +56,8 @@ def render_deck_html(draft, workspace=None):
 .placeholder{{display:flex;flex-direction:column;align-items:center;justify-content:center;background:#f2f5f9;border:2px dashed #{theme.accent};border-radius:20px;font-size:26px;color:#{theme.body};overflow:hidden;overflow-wrap:anywhere;text-align:center;padding:24px}}
 table{{border-collapse:collapse;table-layout:fixed}}th,td{{white-space:pre;overflow:hidden;line-height:1.2;padding:4px 8px;border:1px solid #dbe1e8}}th{{background:#{theme.accent};color:white}}td{{color:#{theme.body}}}tr:nth-child(even){{background:#f2f5f9}}
 @page{{size:1280px 720px;margin:0}}@media print{{body{{background:white}}.slide{{margin:0}}.slide:last-child{{break-after:auto}}}}'''
-    html = f'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>{escape(draft["meta"]["title"])}</title><style>{css}</style></head><body>{"".join(content)}</body></html>'
+    html = (f'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>{escape(draft["meta"]["title"])}</title>'
+            f'<style>{css}</style></head><body>{"".join(content)}{assets.page_assets(draft)}</body></html>')
     return {'html': html, 'pages': len(pages), 'warnings': warnings}
 
 
@@ -82,5 +86,5 @@ def _render_svg_deck(draft, slides, workspace=None):
            '@media print{body{background:white}.slide{margin:0}.slide:last-child{break-after:auto}}')
     html = ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>'
             + escape(draft['meta']['title']) + '</title><style>' + css + '</style></head><body>'
-            + ''.join(content) + '</body></html>')
+            + ''.join(content) + assets.page_assets(draft) + '</body></html>')
     return {'html': html, 'pages': len(slides), 'warnings': warnings}
