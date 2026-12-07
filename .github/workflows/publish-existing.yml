@@ -77,8 +77,11 @@ jobs:
           mkdir -p dist
           # One artifact per build matrix leg. A missing leg must fail the
           # release rather than publish a version one platform never produced.
-          gh run download "${{ inputs.run_id }}" -D dist -n cowagent-win-x64
-          gh run download "${{ inputs.run_id }}" -D dist -n cowagent-mac-arm64
+          # Each leg extracts into its own directory: both artifacts carry a
+          # builder-debug.yml, and a shared target dir fails on the second
+          # extraction with "file exists".
+          gh run download "${{ inputs.run_id }}" -D dist/win -n cowagent-win-x64
+          gh run download "${{ inputs.run_id }}" -D dist/mac -n cowagent-mac-arm64
           find dist -type f | sort
 
       - name: Stage assets
