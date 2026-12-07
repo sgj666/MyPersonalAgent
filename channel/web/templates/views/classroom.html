@@ -36,13 +36,29 @@
 
                         <main id="cls-stage" class="cls-stage">
                             <div id="cls-empty" class="cls-empty">
-                                <i class="fas fa-chalkboard-user" aria-hidden="true"></i>
-                                <h2 data-i18n="cls_empty_title">还没有打开的课堂</h2>
-                                <p data-i18n="cls_empty_hint">在「产出」里选一份课件或听写单，点「课堂播放」；课件生成后也可以直接进入课堂。</p>
+                                <div class="cls-empty-intro">
+                                    <span class="cls-empty-icon"><i class="fas fa-chalkboard-user" aria-hidden="true"></i></span>
+                                    <div class="cls-empty-copy">
+                                        <h2 data-i18n="cls_empty_title">还没有打开的课堂</h2>
+                                        <p data-i18n="cls_what">课堂把课件、听写单按页播出来：你翻页讲解，需要时圈画批注，退出时自动存下一份课堂记录。</p>
+                                    </div>
+                                </div>
+                                <ol class="cls-steps">
+                                    <li><span class="cls-step-no">1</span><span data-i18n="cls_step1">在「产出」里选一份课件或听写单</span></li>
+                                    <li><span class="cls-step-no">2</span><span data-i18n="cls_step2">点「课堂播放」，直接进课堂</span></li>
+                                    <li><span class="cls-step-no">3</span><span data-i18n="cls_step3">翻页讲解，需要时开「批注」，退出即生成课堂记录</span></li>
+                                </ol>
+                                <div id="cls-recent-wrap" class="cls-recent">
+                                    <div class="cls-recent-head">
+                                        <span class="cls-recent-title" data-i18n="cls_recent_title">最近可播放的产物</span>
+                                        <span class="cls-recent-hint" data-i18n="cls_recent_hint">点一条直接进课堂</span>
+                                    </div>
+                                    <div id="cls-recent" class="cls-recent-list" aria-live="polite"></div>
+                                </div>
                                 <div class="cls-empty-actions">
                                     <button type="button" class="tw-btn tw-btn-primary" onclick="navigateTo('artifacts')"
                                             data-i18n="cls_open_artifacts">打开产出</button>
-                                    <button type="button" class="tw-btn" onclick="navigateTo('teaching')"
+                                    <button type="button" id="cls-empty-courseware" class="tw-btn hidden" onclick="navigateTo('teaching')"
                                             data-i18n="cls_open_courseware">去生成课件</button>
                                 </div>
                             </div>

@@ -15,6 +15,7 @@ const CLS_PAGE_W = 1280;
 const CLS_PAGE_H = 720;
 const CLS_PAGE_GAP = 24;
 const CLS_PAGE_STEP = CLS_PAGE_H + CLS_PAGE_GAP;
+const CLS_RECENT_LIMIT = 3;
 
 let clsTarget = null;
 let clsPages = 1;
@@ -22,6 +23,8 @@ let clsPage = 0;
 let clsScale = 1;
 let clsStartedAt = '';
 let clsEnded = false;
+let clsRecent = [];
+let clsRecentToken = 0;
 
 /** Start a period from an artifact or from the courseware result. */
 function classroomStart(target) {
@@ -61,10 +64,11 @@ function _clsSetChrome() {
     }
     const prev = document.getElementById('cls-prev');
     const next = document.getElementById('cls-next');
-    if (prev) prev.disabled = clsEnded || clsPage <= 0;
-    if (next) next.disabled = clsEnded || clsPage >= clsPages - 1;
+    if (prev) prev.disabled = !clsTarget || clsEnded || clsPage <= 0;
+    if (next) next.disabled = !clsTarget || clsEnded || clsPage >= clsPages - 1;
     const annotate = document.getElementById('cls-annotate');
-    if (annotate) annotate.disabled = clsEnded;
+    // Nothing is paged yet: there is no page to draw on.
+    if (annotate) annotate.disabled = !clsTarget || clsEnded;
 }
 
 function _clsApplyTransform() {
@@ -105,6 +109,76 @@ function _clsPageCount(html) {
     return hits ? hits.length : 0;
 }
 
+/** Anything the classroom can page is an HTML artifact, the same rule the
+    产出 page's 「课堂播放」 button uses. */
+function _clsCanPlay(item) {
+    const path = (item && item.abs_path) || '';
+    return !!(item && item.exists && /\.html?$/i.test(path) &&
+        // Classroom records are HTML in artifacts/课堂 too, but not decks.
+        !/(?:^|[\\/])课堂(?:[\\/]|$)/.test(path) &&
+        (item.preview_url || item.raw_url));
+}
+
+function _clsRecentName(item) {
+    return item.title || item.file_name || (item.abs_path || '').split(/[\\/]/).pop() || '';
+}
+
+function _clsRenderRecent(items) {
+    clsRecent = items;
+    const list = document.getElementById('cls-recent');
+    const wrap = document.getElementById('cls-recent-wrap');
+    const courseware = document.getElementById('cls-empty-courseware');
+    if (wrap) wrap.classList.toggle('hidden', items.length === 0);
+    // No page to play yet: the only useful next step is making one.
+    if (courseware) courseware.classList.toggle('hidden', items.length !== 0);
+    if (!list) return;
+    list.innerHTML = '';
+    items.forEach((item, index) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cls-recent-item';
+        const icon = document.createElement('i');
+        icon.className = 'fas fa-file-lines';
+        icon.setAttribute('aria-hidden', 'true');
+        const name = document.createElement('span');
+        name.className = 'cls-recent-name';
+        name.textContent = _clsRecentName(item);
+        const go = document.createElement('span');
+        go.className = 'cls-recent-go';
+        go.textContent = t('cls_play');
+        btn.append(icon, name, go);
+        btn.addEventListener('click', () => _clsPlayRecent(index));
+        list.appendChild(btn);
+    });
+}
+
+/** One click from the empty state into the classroom. */
+function _clsPlayRecent(index) {
+    const item = clsRecent[index];
+    if (!item) return;
+    classroomStart({
+        url: item.preview_url || item.raw_url,
+        path: item.abs_path,
+        title: _clsRecentName(item),
+    });
+}
+
+function _clsLoadRecent() {
+    const token = ++clsRecentToken;
+    const list = document.getElementById('cls-recent');
+    if (list) list.innerHTML = '<p class="cls-recent-loading">' + escapeHtml(t('cls_recent_loading')) + '</p>';
+    fetch('/api/artifacts?scope=all&kind=web&limit=12')
+        .then(r => r.json())
+        .then(data => {
+            if (token !== clsRecentToken) return;
+            if (data.status !== 'success') throw new Error(data.message || 'Request failed');
+            _clsRenderRecent((data.items || []).filter(_clsCanPlay).slice(0, CLS_RECENT_LIMIT));
+        })
+        .catch(() => {
+            if (token === clsRecentToken) _clsRenderRecent([]);
+        });
+}
+
 function _clsShowEmpty() {
     const empty = document.getElementById('cls-empty');
     const viewport = document.getElementById('cls-viewport');
@@ -116,6 +190,7 @@ function _clsShowEmpty() {
     const next = document.getElementById('cls-next');
     if (prev) prev.disabled = true;
     if (next) next.disabled = true;
+    _clsLoadRecent();
 }
 
 function loadClassroomView() {

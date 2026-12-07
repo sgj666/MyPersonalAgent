@@ -11,7 +11,7 @@
 // record's preview.
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, ChevronLeft, ChevronRight, MonitorPlay, PenLine } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, ChevronRight, FileText, MonitorPlay, PenLine } from 'lucide-react'
 import apiClient from '../api/client'
 import { t } from '../i18n'
 import type { ClassroomAnnotatorHandle } from '../components/ClassroomAnnotator'
@@ -29,9 +29,11 @@ import {
   CLASSROOM_PAGE_GAP,
   CLASSROOM_PAGE_H,
   CLASSROOM_PAGE_W,
+  classroomRoute,
   classroomTarget,
   countClassroomPages,
 } from '../lib/classroom'
+import type { ArtifactListItem } from '../types'
 
 const PAGE_STEP = CLASSROOM_PAGE_H + CLASSROOM_PAGE_GAP
 const ANNOTATION_SAVE_DELAY = 800
@@ -59,6 +61,8 @@ const ClassroomPage: React.FC = () => {
   const [saving, setSaving] = useState(false)
   const [annotating, setAnnotating] = useState(false)
   const [scenes, setScenes] = useState<Record<number, AnnotationScene>>({})
+  // Recent decks/dictation sheets for the empty state; null while loading.
+  const [recents, setRecents] = useState<ArtifactListItem[] | null>(null)
   const [Annotator, setAnnotator] = useState<AnnotatorComponent | null>(null)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const pageBoxRef = useRef<HTMLDivElement | null>(null)
@@ -99,6 +103,35 @@ const ClassroomPage: React.FC = () => {
       })
       .finally(() => {
         if (!cancelled) setSrc(url)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [target])
+
+  // Nothing is open: offer the newest pages that can actually play. Any HTML
+  // artifact plays (the 产出 page's rule), except the classroom's own records.
+  useEffect(() => {
+    if (target) return
+    let cancelled = false
+    apiClient
+      .listArtifacts({ scope: 'all', kind: 'web', limit: 12 })
+      .then((res) => {
+        if (cancelled) return
+        setRecents(
+          (res.items || [])
+            .filter(
+              (item) =>
+                item.exists &&
+                /\.html?$/i.test(item.file_name || '') &&
+                // Classroom records live in artifacts/课堂 too; they are not decks.
+                !/(?:^|[\\/])课堂(?:[\\/]|$)/.test(item.abs_path || '')
+            )
+            .slice(0, 3)
+        )
+      })
+      .catch(() => {
+        if (!cancelled) setRecents([])
       })
     return () => {
       cancelled = true
@@ -324,7 +357,7 @@ const ClassroomPage: React.FC = () => {
   const boxH = Math.round(CLASSROOM_PAGE_H * scale)
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-[#131217]">
+    <div className="flex-1 flex flex-col min-h-0 bg-base">
       <header className="flex items-center gap-3 px-4 h-12 flex-shrink-0 bg-surface border-b border-default">
         <button
           type="button"
@@ -347,7 +380,7 @@ const ClassroomPage: React.FC = () => {
           <button
             type="button"
             onClick={() => void toggleAnnotate()}
-            disabled={!target || saving}
+            disabled={!target || !src || saving}
             title={annotating ? t('cls_play_mode') : t('cls_annotate_hint')}
             aria-pressed={annotating}
             className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-btn border text-[13px] font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-default ${
@@ -362,7 +395,7 @@ const ClassroomPage: React.FC = () => {
           <button
             type="button"
             onClick={() => step(-1)}
-            disabled={page <= 0}
+            disabled={!target || page <= 0}
             aria-label={t('cls_prev')}
             className="inline-flex items-center justify-center h-8 w-8 rounded-btn border border-default text-content hover:bg-surface-2 cursor-pointer disabled:opacity-40 disabled:cursor-default"
           >
@@ -371,7 +404,7 @@ const ClassroomPage: React.FC = () => {
           <button
             type="button"
             onClick={() => step(1)}
-            disabled={page >= pages - 1}
+            disabled={!target || page >= pages - 1}
             aria-label={t('cls_next')}
             className="inline-flex items-center justify-center h-8 w-8 rounded-btn bg-accent text-accent-contrast hover:bg-accent-hover cursor-pointer disabled:opacity-40 disabled:cursor-default"
           >
@@ -380,34 +413,95 @@ const ClassroomPage: React.FC = () => {
         </div>
       </header>
 
-      <main ref={stageRef} className="relative flex-1 min-h-0 flex items-center justify-center overflow-hidden">
+      <main
+        ref={stageRef}
+        className="relative flex-1 min-h-0 flex items-center justify-center overflow-hidden bg-base"
+      >
         {!target && (
-          <div className="max-w-[520px] px-8 text-center flex flex-col items-center gap-3 text-content-secondary">
-            <MonitorPlay size={36} className="text-accent" />
-            <h2 className="m-0 text-[17px] text-content">{t('cls_empty_title')}</h2>
-            <p className="m-0 text-[13px] leading-relaxed">{t('cls_empty_hint')}</p>
-            <div className="flex gap-2 mt-1">
-              <button
-                type="button"
-                onClick={() => navigate('/artifacts')}
-                className="h-8 px-3 rounded-btn bg-accent text-[13px] font-semibold text-accent-contrast hover:bg-accent-hover cursor-pointer"
-              >
-                {t('cls_open_artifacts')}
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('/teaching/courseware')}
-                className="h-8 px-3 rounded-btn border border-default text-[13px] font-semibold text-content hover:bg-surface-2 cursor-pointer"
-              >
-                {t('cls_open_courseware')}
-              </button>
+          <div className="w-full max-w-[640px] px-6">
+            <div className="bg-surface border border-default rounded-card shadow-sm px-7 py-6 flex flex-col gap-5">
+              <div className="flex items-start gap-3.5">
+                <span className="flex items-center justify-center w-10 h-10 rounded-full bg-accent-soft text-accent flex-shrink-0">
+                  <MonitorPlay size={20} />
+                </span>
+                <div className="min-w-0">
+                  <h2 className="m-0 text-[17px] font-semibold text-content">{t('cls_empty_title')}</h2>
+                  <p className="m-0 mt-1.5 text-[13px] leading-relaxed text-content-secondary">{t('cls_what')}</p>
+                </div>
+              </div>
+
+              <ol className="m-0 p-0 list-none flex flex-col gap-2">
+                {(['cls_step1', 'cls_step2', 'cls_step3'] as const).map((key, i) => (
+                  <li key={key} className="flex items-start gap-2.5 text-[13px] text-content-secondary">
+                    <span className="flex items-center justify-center w-5 h-5 mt-0.5 rounded-full bg-surface-2 border border-default text-[11px] font-semibold text-content tabular-nums flex-shrink-0">
+                      {i + 1}
+                    </span>
+                    <span className="leading-6">{t(key)}</span>
+                  </li>
+                ))}
+              </ol>
+
+              {(recents === null || recents.length > 0) && (
+                <div className="border-t border-subtle pt-4">
+                  <div className="flex items-baseline justify-between gap-3 mb-2">
+                    <span className="text-[12.5px] font-semibold text-content">{t('cls_recent_title')}</span>
+                    <span className="text-[11.5px] text-content-tertiary">{t('cls_recent_hint')}</span>
+                  </div>
+                  {recents === null ? (
+                    <p className="m-0 text-[12.5px] text-content-tertiary">{t('cls_recent_loading')}</p>
+                  ) : (
+                    <div className="flex flex-col gap-1.5">
+                      {recents.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() =>
+                            navigate(
+                              classroomRoute({ path: item.abs_path, title: item.title || item.file_name })
+                            )
+                          }
+                          className="flex items-center gap-2.5 w-full px-3 h-10 rounded-btn border border-default bg-surface text-left hover:bg-surface-2 cursor-pointer"
+                        >
+                          <FileText size={15} className="text-content-tertiary flex-shrink-0" />
+                          <span className="flex-1 min-w-0 truncate text-[13px] text-content">
+                            {item.title || item.file_name}
+                          </span>
+                          <span className="text-[11.5px] text-content-tertiary flex-shrink-0">
+                            {t('cls_play')}
+                          </span>
+                          <ChevronRight size={14} className="text-content-tertiary flex-shrink-0" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => navigate('/artifacts')}
+                  className="h-8 px-3 rounded-btn bg-accent text-[13px] font-semibold text-accent-contrast hover:bg-accent-hover cursor-pointer"
+                >
+                  {t('cls_open_artifacts')}
+                </button>
+                {recents && recents.length === 0 && (
+                  <button
+                    type="button"
+                    onClick={() => navigate('/teaching/courseware')}
+                    className="h-8 px-3 rounded-btn border border-default text-[13px] font-semibold text-content hover:bg-surface-2 cursor-pointer"
+                  >
+                    {t('cls_open_courseware')}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         )}
         {target && (
           <div
             ref={pageBoxRef}
-            className="relative overflow-hidden rounded-[10px] bg-[#e7eaf0] shadow-[0_24px_60px_rgba(0,0,0,0.45)]"
+            className="relative overflow-hidden rounded-[10px] bg-[#e7eaf0] border border-default shadow-md"
             style={{ width: boxW, height: boxH }}
           >
             {src && (
