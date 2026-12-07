@@ -14,6 +14,12 @@ let _knowledgeGraphLoaded = false;
 // are pages; starts false so the first load shows only the loading text.
 let _knowledgeTab = 'docs';
 let _knowledgeHasPages = false;
+// The last document's tags, seeded from /api/knowledge/read. The resources tab
+// builds its search phrase from these even when the doc panel is not showing.
+let _knowledgeDocMeta = {};
+let _knowledgeDocMetaTitle = '';
+let _knowledgeSearchTimer = null;
+let _knowledgeSearchSeq = 0;
 const KNOWLEDGE_IMPORT_MAX_FILES = 100;
 const KNOWLEDGE_IMPORT_MAX_FILE_SIZE = 10 * 1024 * 1024;
 const KNOWLEDGE_IMPORT_MAX_TOTAL_SIZE = 200 * 1024 * 1024;
@@ -178,6 +184,7 @@ function loadKnowledgeView(targetPath) {
         // tab: a link to /knowledge/graph switches tabs while this request is
         // still in flight, and unhiding docs here stacked both panels.
         _applyKnowledgePanels();
+        if (_knowledgeTab === 'resources') { initKnowledgeResources(); return; }
         if (!_knowledgeHasPages) return;
 
         renderKnowledgeTree(tree, rootFiles);
@@ -820,6 +827,13 @@ function openKnowledgeFile(path, title) {
     knowledgeReadDoc(path).then(data => {
         document.getElementById('knowledge-viewer-path').textContent = path;
         document.getElementById('knowledge-content-viewer').classList.remove('hidden');
+        _knowledgeDocMeta = data.meta || {};
+        // index.md / log.md are the Agent's system pages, not a lesson: their
+        // names must not become the resources tab's unit chip.
+        _knowledgeDocMetaTitle = ['index.md', 'log.md'].includes(path) ? '' : (title || path);
+        // Seed the resources tab even while hidden, so switching to it later
+        // shows the document just opened rather than the previous one.
+        initKnowledgeResources({ reset: true });
         knowledgeEditor.open({
             path: path,
             title: title,
@@ -854,6 +868,7 @@ function switchKnowledgeTab(tab) {
     document.getElementById('knowledge-tab-' + tab).classList.add('active');
     _knowledgeTab = tab;
     _applyKnowledgePanels();
+    if (tab === 'resources') initKnowledgeResources();
     routeNoteTab('knowledge', tab);
 }
 
@@ -866,12 +881,17 @@ function _applyKnowledgePanels() {
     const emptyEl = document.getElementById('knowledge-empty');
     const docsPanel = document.getElementById('knowledge-panel-docs');
     const graphPanel = document.getElementById('knowledge-panel-graph');
+    const resourcesPanel = document.getElementById('knowledge-panel-resources');
     const showDocs = _knowledgeHasPages && _knowledgeTab === 'docs';
     const showGraph = _knowledgeHasPages && _knowledgeTab === 'graph';
+    // The resources tab is useful with an empty library (it is the first thing
+    // a new teacher opens), so it is not gated on the base having pages.
+    const showResources = _knowledgeTab === 'resources';
 
-    emptyEl.classList.toggle('hidden', _knowledgeHasPages);
+    emptyEl.classList.toggle('hidden', _knowledgeHasPages || showResources);
     docsPanel.classList.toggle('hidden', !showDocs);
     graphPanel.classList.toggle('hidden', !showGraph);
+    resourcesPanel.classList.toggle('hidden', !showResources);
     if (showGraph && !_knowledgeGraphLoaded) loadKnowledgeGraph();
 }
 
@@ -1089,3 +1109,347 @@ function renderKnowledgeGraph(container, nodes, links) {
     container.appendChild(legendDiv);
 }
 
+
+
+// =====================================================================
+// Knowledge — body/title search (server-side, grows beyond the tree filter)
+// =====================================================================
+
+function onKnowledgeSearchInput(value) {
+    clearTimeout(_knowledgeSearchTimer);
+    const query = (value || '').trim();
+    if (!query) {
+        _knowledgeSearchSeq++;
+        document.getElementById('knowledge-search-results').classList.add('hidden');
+        document.getElementById('knowledge-tree').classList.remove('hidden');
+        return;
+    }
+    _knowledgeSearchTimer = setTimeout(() => searchKnowledgeDocs(query), 220);
+}
+
+async function searchKnowledgeDocs(query) {
+    const seq = ++_knowledgeSearchSeq;
+    const resultsEl = document.getElementById('knowledge-search-results');
+    const treeEl = document.getElementById('knowledge-tree');
+    treeEl.classList.add('hidden');
+    resultsEl.classList.remove('hidden');
+    resultsEl.innerHTML = `<p class="px-2 py-3 text-xs text-slate-400">${escapeHtml(t('knowledge_res_searching'))}</p>`;
+    try {
+        const data = await fetch(_kbUrl(
+            `/api/knowledge/search?q=${encodeURIComponent(query)}&limit=20`
+        )).then(r => r.json());
+        if (seq !== _knowledgeSearchSeq) return;
+        renderKnowledgeSearchResults(query, data.items || []);
+    } catch (error) {
+        if (seq !== _knowledgeSearchSeq) return;
+        resultsEl.innerHTML = `<p class="px-2 py-3 text-xs text-red-500">${escapeHtml(t('knowledge_res_search_failed'))}</p>`;
+    }
+}
+
+function renderKnowledgeSearchResults(query, items) {
+    const resultsEl = document.getElementById('knowledge-search-results');
+    if (!items.length) {
+        resultsEl.innerHTML = `<p class="px-2 py-3 text-xs text-slate-400">${escapeHtml(t('knowledge_res_no_results'))}</p>`;
+        return;
+    }
+    resultsEl.innerHTML = '';
+    items.forEach(item => {
+        const btn = document.createElement('button');
+        btn.className = 'knowledge-search-result';
+        const tags = [item.subject, item.grade, item.edition, item.unit].filter(Boolean)
+            .map(escapeHtml).join(' · ');
+        btn.innerHTML = `<span class="block text-xs font-medium text-slate-700 dark:text-slate-200 truncate">${escapeHtml(item.title || item.path)}</span>`
+            + `<span class="block text-[10px] text-slate-400 dark:text-slate-500 truncate font-mono">${escapeHtml(item.path)}</span>`
+            + (item.excerpt ? `<span class="block text-[11px] text-slate-500 dark:text-slate-400 knowledge-search-excerpt">${escapeHtml(item.excerpt)}</span>` : '')
+            + (tags ? `<span class="block text-[10px] text-primary-500 truncate">${tags}</span>` : '');
+        btn.onclick = () => {
+            const input = document.getElementById('knowledge-search');
+            if (input) input.value = '';
+            onKnowledgeSearchInput('');
+            openKnowledgeFile(item.path, item.title || item.path);
+        };
+        resultsEl.appendChild(btn);
+    });
+}
+
+// =====================================================================
+// Knowledge — resources tab
+//
+// Cards hand a search phrase to a third-party site in a new tab. Nothing here
+// fetches, embeds or caches that site: the page keeps working offline because
+// no third-party request is made while rendering.
+// =====================================================================
+
+const KNOWLEDGE_RES_RECENT_KEY = 'cow_kb_res_recent';
+const KNOWLEDGE_RES_SKIP_KEY = 'cow_kb_res_confirm_skip';
+const KNOWLEDGE_RES_LAST_KEY = 'cow_kb_res_last';
+
+let _knowledgeResState = null;
+let _knowledgeResPending = null;
+let _knowledgeResKeywordTouched = false;
+
+function _loadKnowledgeResLast() {
+    try {
+        return JSON.parse(localStorage.getItem(KNOWLEDGE_RES_LAST_KEY) || '{}') || {};
+    } catch (error) {
+        return {};
+    }
+}
+
+function _loadKnowledgeResRecent() {
+    try {
+        const value = JSON.parse(localStorage.getItem(KNOWLEDGE_RES_RECENT_KEY) || '[]');
+        return Array.isArray(value) ? value : [];
+    } catch (error) {
+        return [];
+    }
+}
+
+function _saveKnowledgeResRecent(list) {
+    try {
+        localStorage.setItem(KNOWLEDGE_RES_RECENT_KEY, JSON.stringify(list.slice(0, 10)));
+    } catch (error) {
+        /* Storage may be full or disabled; the tab still works. */
+    }
+}
+
+/** Seed the tab from the open document, then the last choice, then defaults. */
+function initKnowledgeResources(options) {
+    const reset = !!(options && options.reset);
+    const last = _loadKnowledgeResLast();
+    if (!_knowledgeResState || reset) {
+        const meta = _knowledgeDocMeta || {};
+        _knowledgeResState = {
+            subject: meta.subject || last.subject || KNOWLEDGE_RES_DEFAULTS.subject,
+            grade: meta.grade || last.grade || KNOWLEDGE_RES_DEFAULTS.grade,
+            edition: meta.edition || last.edition || KNOWLEDGE_RES_DEFAULTS.edition,
+            unit: meta.unit || '',
+        };
+        if (!meta.unit && _knowledgeDocMetaTitle) {
+            // No explicit unit: the file name is the best weak match the
+            // design allows (no new front-matter fields).
+            _knowledgeResState.unit = _knowledgeDocMetaTitle.replace(/\.md$/i, '');
+        }
+        _knowledgeResKeywordTouched = false;
+    }
+    renderKnowledgeResources();
+}
+
+function _knowledgeResKeyword() {
+    const input = document.getElementById('knowledge-res-keyword');
+    if (input && _knowledgeResKeywordTouched) return input.value.trim();
+    return knowledgeResKeyword(_knowledgeResState);
+}
+
+function renderKnowledgeResources() {
+    const state = _knowledgeResState || {};
+    const subjectEl = document.getElementById('knowledge-res-subject');
+    if (!subjectEl) return;
+    subjectEl.value = state.subject || '';
+    document.getElementById('knowledge-res-grade').value = state.grade || '';
+    document.getElementById('knowledge-res-edition').value = state.edition || '';
+    document.getElementById('knowledge-res-unit').value = state.unit || '';
+    document.getElementById('knowledge-res-keyword').value = knowledgeResKeyword(state);
+    const docLabel = document.getElementById('knowledge-res-doc-label');
+    if (docLabel) {
+        docLabel.textContent = _knowledgeCurrentFile
+            ? `${t('knowledge_res_current_doc')}${_knowledgeCurrentFile}`
+            : t('knowledge_res_no_doc');
+    }
+    renderKnowledgeResCards();
+    renderKnowledgeResRecent();
+}
+
+function _knowledgeResFieldChanged(field, value) {
+    if (!_knowledgeResState) _knowledgeResState = {};
+    _knowledgeResState[field] = (value || '').trim();
+    _knowledgeResKeywordTouched = false;
+    document.getElementById('knowledge-res-keyword').value = knowledgeResKeyword(_knowledgeResState);
+    localStorage.setItem(KNOWLEDGE_RES_LAST_KEY, JSON.stringify({
+        subject: _knowledgeResState.subject || '',
+        grade: _knowledgeResState.grade || '',
+        edition: _knowledgeResState.edition || '',
+    }));
+    renderKnowledgeResCards();
+}
+
+function renderKnowledgeResCards() {
+    const container = document.getElementById('knowledge-res-cards');
+    if (!container) return;
+    const state = _knowledgeResState || {};
+    const keyword = _knowledgeResKeyword();
+    container.innerHTML = '';
+    KNOWLEDGE_RES_SITES.forEach(site => {
+        const card = document.createElement('div');
+        card.className = 'knowledge-res-card';
+        card.innerHTML = `
+            <div class="flex items-start justify-between gap-2">
+                <h4 class="text-sm font-semibold text-slate-700 dark:text-slate-200">${escapeHtml(site.name)}</h4>
+                <span class="knowledge-res-badge">${escapeHtml(t('knowledge_res_external'))}</span>
+            </div>
+            <p class="text-[11px] text-slate-400 dark:text-slate-500 mt-1">${escapeHtml(site.host)}</p>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-2 leading-relaxed">${escapeHtml(t('knowledge_res_card_hint'))}</p>
+            <div class="flex items-center gap-2 mt-3">
+                <button class="flex-1 px-2.5 py-1.5 rounded-lg bg-primary-500 hover:bg-primary-600 text-white text-xs font-medium cursor-pointer transition-colors"
+                        onclick="openKnowledgeResSite('${site.id}')">${escapeHtml(t('knowledge_res_open'))}</button>
+                <button class="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-white/5 cursor-pointer transition-colors"
+                        onclick="copyKnowledgeResKeyword()">${escapeHtml(t('knowledge_res_copy_short'))}</button>
+            </div>
+            <p class="text-[10px] text-slate-400 dark:text-slate-500 mt-2">${escapeHtml(t('knowledge_res_provided').replace('{site}', site.name))}</p>`;
+        container.appendChild(card);
+    });
+    const copyBtn = document.getElementById('knowledge-res-copy');
+    if (copyBtn) copyBtn.title = keyword;
+}
+
+function renderKnowledgeResRecent() {
+    const container = document.getElementById('knowledge-res-recent');
+    if (!container) return;
+    const recent = _loadKnowledgeResRecent();
+    const clearBtn = document.getElementById('knowledge-res-recent-clear');
+    if (clearBtn) clearBtn.classList.toggle('hidden', !recent.length);
+    if (!recent.length) {
+        container.innerHTML = `<p class="text-[11px] text-slate-400 dark:text-slate-500">${escapeHtml(t('knowledge_res_recent_empty'))}</p>`;
+        return;
+    }
+    container.innerHTML = '';
+    knowledgeResGroupRecent(recent).forEach(group => {
+        const section = document.createElement('div');
+        section.innerHTML = `<p class="text-[10px] font-medium text-slate-400 dark:text-slate-500 mb-1">${escapeHtml(group.subject)}</p>`;
+        group.items.forEach(item => {
+            const site = KNOWLEDGE_RES_SITES.find(s => s.id === item.site);
+            const btn = document.createElement('button');
+            btn.className = 'knowledge-res-recent-item';
+            btn.innerHTML = `<span class="truncate">${escapeHtml(item.keyword)}</span>`
+                + `<span class="text-[10px] text-slate-400 flex-shrink-0 ml-2">${escapeHtml(site ? site.name : item.site)}</span>`;
+            btn.onclick = () => reopenKnowledgeResRecent(item);
+            section.appendChild(btn);
+        });
+        container.appendChild(section);
+    });
+}
+
+function clearKnowledgeResRecent() {
+    _saveKnowledgeResRecent([]);
+    renderKnowledgeResRecent();
+}
+
+function _knowledgeResSiteUrl(siteId, keyword, subject) {
+    const site = KNOWLEDGE_RES_SITES.find(s => s.id === siteId);
+    if (!site) return '';
+    const state = _knowledgeResState || {};
+    const forSite = knowledgeResKeywordForSite(siteId, keyword, state.edition);
+    return knowledgeResUrl(siteId, forSite, subject || state.subject);
+}
+
+function openKnowledgeResSite(siteId) {
+    const keyword = _knowledgeResKeyword();
+    if (!keyword) {
+        _setKnowledgeStatus(t('knowledge_res_keyword_required'), true);
+        return;
+    }
+    const url = _knowledgeResSiteUrl(siteId, keyword, (_knowledgeResState || {}).subject);
+    if (!url) return;
+    _knowledgeResPending = { site: siteId, keyword, url, subject: (_knowledgeResState || {}).subject || '' };
+    if (localStorage.getItem(KNOWLEDGE_RES_SKIP_KEY) === '1') {
+        _knowledgeResOpenPending();
+        return;
+    }
+    const overlay = document.getElementById('knowledge-res-confirm');
+    const text = document.getElementById('knowledge-res-confirm-text');
+    const site = KNOWLEDGE_RES_SITES.find(s => s.id === siteId);
+    if (text) {
+        text.textContent = t('knowledge_res_leave_msg').replace('{site}', site ? site.name : siteId);
+    }
+    const skip = document.getElementById('knowledge-res-confirm-skip');
+    if (skip) skip.checked = false;
+    overlay.classList.remove('hidden');
+}
+
+function closeKnowledgeResConfirm() {
+    const overlay = document.getElementById('knowledge-res-confirm');
+    if (overlay) overlay.classList.add('hidden');
+    _knowledgeResPending = null;
+}
+
+function confirmKnowledgeResOpen() {
+    const skip = document.getElementById('knowledge-res-confirm-skip');
+    if (skip && skip.checked) {
+        try { localStorage.setItem(KNOWLEDGE_RES_SKIP_KEY, '1'); } catch (error) { /* ignore */ }
+    }
+    _knowledgeResOpenPending();
+}
+
+function _knowledgeResOpenPending() {
+    const pending = _knowledgeResPending;
+    if (!pending) return;
+    try {
+        window.open(pending.url, '_blank', 'noopener');
+    } catch (error) {
+        /* Popup blocked; the copy button is the documented fallback. */
+    }
+    _saveKnowledgeResRecent(knowledgeResPushRecent(_loadKnowledgeResRecent(), {
+        site: pending.site,
+        keyword: pending.keyword,
+        subject: pending.subject,
+        at: Date.now(),
+    }));
+    renderKnowledgeResRecent();
+    closeKnowledgeResConfirm();
+}
+
+function reopenKnowledgeResRecent(item) {
+    if (!item || !item.site) return;
+    if (!_knowledgeResState) _knowledgeResState = {};
+    if (item.subject) _knowledgeResState.subject = item.subject;
+    _knowledgeResKeywordTouched = true;
+    document.getElementById('knowledge-res-keyword').value = item.keyword || '';
+    renderKnowledgeResCards();
+    openKnowledgeResSite(item.site);
+}
+
+function copyKnowledgeResKeyword() {
+    const keyword = _knowledgeResKeyword();
+    if (!keyword) {
+        _setKnowledgeStatus(t('knowledge_res_keyword_required'), true);
+        return;
+    }
+    const done = () => _setKnowledgeStatus(t('knowledge_res_copied'), false);
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(keyword).then(done).catch(() => _fallbackKnowledgeResCopy(keyword, done));
+    } else {
+        _fallbackKnowledgeResCopy(keyword, done);
+    }
+}
+
+function _fallbackKnowledgeResCopy(keyword, done) {
+    const area = document.createElement('textarea');
+    area.value = keyword;
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    try { document.execCommand('copy'); done(); } catch (error) { /* ignore */ }
+    document.body.removeChild(area);
+}
+
+// Field wiring. Scripts are deferred, so the panel exists by the time this runs.
+(function bindKnowledgeResources() {
+    const fields = {
+        'knowledge-res-subject': 'subject',
+        'knowledge-res-grade': 'grade',
+        'knowledge-res-edition': 'edition',
+        'knowledge-res-unit': 'unit',
+    };
+    Object.keys(fields).forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('input', () => _knowledgeResFieldChanged(fields[id], el.value));
+    });
+    const keywordEl = document.getElementById('knowledge-res-keyword');
+    if (keywordEl) {
+        keywordEl.addEventListener('input', () => {
+            _knowledgeResKeywordTouched = true;
+            renderKnowledgeResCards();
+        });
+    }
+})();

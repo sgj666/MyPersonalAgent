@@ -59,7 +59,7 @@ const ROUTE_TABS = {
     config:    ['basic', 'models', 'integrations'],
     memory:    ['files', 'dreams'],
     tasks:     ['tasks', 'records'],
-    knowledge: ['docs', 'graph'],
+    knowledge: ['docs', 'graph', 'resources'],
     teaching:  ['plan', 'courseware', 'card', 'advice', 'schedule'],
 };
 

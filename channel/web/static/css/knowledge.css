@@ -201,3 +201,72 @@
     height: 100%;
 }
 
+
+/* ============================================================
+   Resources tab
+   ============================================================ */
+
+.knowledge-res-card {
+    display: flex;
+    flex-direction: column;
+    padding: 14px;
+    border-radius: 12px;
+    border: 1px solid rgb(var(--cw-slate-200));
+    background: #fff;
+}
+.dark .knowledge-res-card {
+    border-color: rgba(255,255,255,0.1);
+    background: rgba(255,255,255,0.03);
+}
+.knowledge-res-badge {
+    flex-shrink: 0;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    line-height: 16px;
+    color: rgb(var(--cw-primary-600, 5 150 105));
+    background: rgba(16,185,129,0.1);
+}
+.knowledge-search-result {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 8px 8px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background-color .15s;
+}
+.knowledge-search-result:hover {
+    background: rgb(var(--cw-slate-100));
+}
+.dark .knowledge-search-result:hover {
+    background: rgba(255,255,255,0.06);
+}
+.knowledge-search-excerpt {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    margin-top: 2px;
+}
+.knowledge-res-recent-item {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    padding: 5px 8px;
+    border-radius: 6px;
+    text-align: left;
+    font-size: 12px;
+    color: rgb(var(--cw-slate-600));
+    cursor: pointer;
+    transition: background-color .15s;
+}
+.knowledge-res-recent-item:hover {
+    background: rgb(var(--cw-slate-100));
+}
+.dark .knowledge-res-recent-item {
+    color: rgb(var(--cw-slate-300));
+}
+.dark .knowledge-res-recent-item:hover {
+    background: rgba(255,255,255,0.06);
+}

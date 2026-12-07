@@ -75,6 +75,8 @@ export interface ElectronAPI {
   selectFile: (filters?: { name: string; extensions: string[] }[]) => Promise<string | null>
   /** Open a local file with the OS default app. Resolves to '' on success. */
   openPath: (targetPath: string) => Promise<string>
+  /** Open an http(s) URL in the user's browser (never inside the app window). */
+  openExternal?: (url: string) => Promise<boolean>
   /** Show a local file selected in Finder / Explorer. */
   revealPath?: (targetPath: string) => Promise<void>
   exportImage?: (options: ImageExportOptions) => Promise<ExportResult<{ path: string; width: number; height: number }>>
@@ -1244,6 +1246,14 @@ export interface KnowledgeList {
   enabled: boolean
 }
 
+/** Resource-tab tags for a page. Stored beside the file, never inside it. */
+export interface KnowledgeMeta {
+  subject?: string
+  grade?: string
+  edition?: string
+  unit?: string
+}
+
 // What `/api/knowledge/read` answers. `mtime` and `editable` mirror the
 // workspace read endpoint, which is what lets a knowledge page drive the same
 // document editor the memory and skill pages use.
@@ -1256,6 +1266,27 @@ export interface KnowledgeReadResult {
   editable: boolean
   /** Absolute directory of the page, for resolving its relative image srcs. */
   dir?: string
+  /** Subject / grade / edition / unit used by the resources tab. */
+  meta?: KnowledgeMeta
+}
+
+/** One hit from GET /api/knowledge/search. */
+export interface KnowledgeSearchItem {
+  path: string
+  title: string
+  excerpt: string
+  score: number
+  subject?: string
+  grade?: string
+  edition?: string
+  unit?: string
+  category?: string
+}
+
+export interface KnowledgeSearchResult {
+  status: string
+  items: KnowledgeSearchItem[]
+  total: number
 }
 
 export interface KnowledgeGraph {
@@ -1278,6 +1309,7 @@ export type KnowledgeAction = { agent_id?: string } & (
   | { action: 'delete_category'; payload: { path: string; confirm?: boolean } }
   | { action: 'delete_documents'; payload: { paths: string[] } }
   | { action: 'move_documents'; payload: { paths: string[]; target_category: string } }
+  | { action: 'update_meta'; payload: { path: string; meta: KnowledgeMeta } }
   // Background conversions (PDF/Word) started by an import.
   | { action: 'import_jobs'; payload?: Record<string, never> }
 )

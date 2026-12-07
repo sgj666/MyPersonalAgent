@@ -7,6 +7,7 @@ import {
   ChevronDown,
   MessageSquarePlus,
   Network,
+  Compass,
   Files,
   Plus,
   FolderPlus,
@@ -25,11 +26,14 @@ import type {
   KnowledgeDir,
   KnowledgeFile,
   KnowledgeList,
+  KnowledgeMeta,
   KnowledgeReadResult,
+  KnowledgeSearchItem,
   KnowledgeGraph as KnowledgeGraphData,
 } from '../types'
 import Markdown from '../components/Markdown'
 import KnowledgeGraph from '../components/KnowledgeGraph'
+import KnowledgeResources from '../components/KnowledgeResources'
 import { DocActions, DocEditor, DocNotice, DocView } from '../components/DocEditor'
 import { createDocEditorStore } from '../store/docEditorStore'
 import { askConfirm } from '../store/confirmStore'
@@ -42,7 +46,7 @@ interface KnowledgePageProps {
   baseUrl: string
 }
 
-type Tab = 'docs' | 'graph'
+type Tab = 'docs' | 'graph' | 'resources'
 
 const KNOWLEDGE_IMPORT_MAX_FILES = 100
 // An imported file may be a whole textbook PDF; typed content stays small.
@@ -291,6 +295,12 @@ const KnowledgePage: React.FC<KnowledgePageProps> = ({ baseUrl }) => {
   const [data, setData] = useState<KnowledgeList | null>(null)
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
+  // Body/title search runs on the server; the tree filter remains for the
+  // empty-query state. Debounced so typing does not scan the index per key.
+  const [searchHits, setSearchHits] = useState<KnowledgeSearchItem[]>([])
+  const [searching, setSearching] = useState(false)
+  // Tags of the open document, seeded into the resources tab.
+  const [docMeta, setDocMeta] = useState<KnowledgeMeta>({})
 
   // Which Agent's knowledge base is shown. The first visit shows the default
   // Agent; the last choice is remembered across visits (and dropped if that
@@ -469,6 +479,50 @@ const KnowledgePage: React.FC<KnowledgePageProps> = ({ baseUrl }) => {
     if (next === 'graph') void loadGraph()
   }
 
+  useEffect(() => {
+    let alive = true
+    if (!activePath) {
+      setDocMeta({})
+      return
+    }
+    apiClient
+      .getKnowledgeMeta(activePath, viewingAgentId || undefined)
+      .then((meta) => {
+        if (alive) setDocMeta(meta || {})
+      })
+      .catch(() => {
+        if (alive) setDocMeta({})
+      })
+    return () => {
+      alive = false
+    }
+  }, [activePath, viewingAgentId])
+
+  useEffect(() => {
+    const query = search.trim()
+    if (!query) {
+      setSearchHits([])
+      setSearching(false)
+      return
+    }
+    let alive = true
+    setSearching(true)
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await apiClient.searchKnowledge(query, viewingAgentId || undefined)
+        if (alive) setSearchHits(res.items || [])
+      } catch {
+        if (alive) setSearchHits([])
+      } finally {
+        if (alive) setSearching(false)
+      }
+    }, 220)
+    return () => {
+      alive = false
+      window.clearTimeout(timer)
+    }
+  }, [search, viewingAgentId])
+
   // Jump from a graph node to its document.
   const onGraphSelect = useCallback(
     (id: string, label: string) => {
@@ -507,12 +561,12 @@ const KnowledgePage: React.FC<KnowledgePageProps> = ({ baseUrl }) => {
   )
 
   const createDocument = useCallback(
-    async (path: string, content: string): Promise<string | null> => {
+    async (path: string, content: string, meta?: KnowledgeMeta): Promise<string | null> => {
       showStatus(t('knowledge_working'), false, true)
       try {
         const res = await apiClient.knowledgeAction({
           action: 'create_document',
-          payload: { path, content, overwrite: false },
+          payload: { path, content, overwrite: false, ...(meta || {}) },
           ...(viewingAgentId ? { agent_id: viewingAgentId } : {}),
         })
         if (res.status !== 'success') {
@@ -599,7 +653,7 @@ const KnowledgePage: React.FC<KnowledgePageProps> = ({ baseUrl }) => {
   trackJobsRef.current = trackJobs
 
   const importDocuments = useCallback(
-    async (files: File[], targetCategory: string): Promise<boolean> => {
+    async (files: File[], targetCategory: string, meta?: KnowledgeMeta): Promise<boolean> => {
       const err = validateImportFiles(files)
       if (err) {
         showStatus(err, true)
@@ -614,7 +668,12 @@ const KnowledgePage: React.FC<KnowledgePageProps> = ({ baseUrl }) => {
       }
       showStatus(t('knowledge_importing'), false, true)
       try {
-        const res = await apiClient.importKnowledge(supported, targetCategory, viewingAgentId || undefined)
+        const res = await apiClient.importKnowledge(
+          supported,
+          targetCategory,
+          viewingAgentId || undefined,
+          meta
+        )
         if (res.status !== 'success') {
           showStatus(res.message || t('knowledge_import_failed'), true)
           await refresh()
@@ -851,6 +910,20 @@ const KnowledgePage: React.FC<KnowledgePageProps> = ({ baseUrl }) => {
           </div>
           <div className="flex items-center gap-2">
             <AgentScopeSelect value={viewingAgentId} onChange={(id) => void setScope(id)} />
+            <div className="clay-tabs flex items-center gap-1 bg-inset-2 rounded-btn p-0.5">
+              <TabBtn
+                icon={Files}
+                label={t('knowledge_tab_docs')}
+                active={tab === 'docs'}
+                onClick={() => void switchTab('docs')}
+              />
+              <TabBtn
+                icon={Compass}
+                label={t('knowledge_tab_resources')}
+                active={tab === 'resources'}
+                onClick={() => void switchTab('resources')}
+              />
+            </div>
             <NewMenu
               open={menuOpen}
               setOpen={setMenuOpen}
@@ -874,31 +947,42 @@ const KnowledgePage: React.FC<KnowledgePageProps> = ({ baseUrl }) => {
           className="hidden"
           onChange={onFilesPicked}
         />
-        <div className="clay-empty flex-1 flex flex-col items-center justify-center px-6 text-center border-t border-default">
-          <div className="w-14 h-14 rounded-2xl bg-accent-soft text-accent flex items-center justify-center mb-5">
-            <Files size={26} />
+        {tab === 'resources' ? (
+          <div className="flex-1 min-h-0 border-t border-default">
+            <KnowledgeResources
+              meta={{}}
+              docTitle=""
+              docPath={null}
+              showStatus={showStatus}
+            />
           </div>
-        <h2 className="text-lg font-semibold text-content mb-2">
-          {data?.enabled === false ? t('knowledge_disabled') : t('knowledge_empty')}
-        </h2>
-        <p className="text-sm text-content-tertiary max-w-md mb-6">{t('knowledge_empty_guide')}</p>
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-btn bg-accent text-accent-contrast hover:bg-accent-hover text-sm font-medium cursor-pointer transition-colors"
-            >
-              <Upload size={15} />
-              {t('knowledge_import_documents')}
-            </button>
-            <button
-              onClick={() => navigate('/')}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-btn border border-default bg-surface hover:bg-surface-2 text-sm font-medium text-content cursor-pointer transition-colors"
-            >
-              <MessageSquarePlus size={15} />
-              {t('knowledge_go_chat')}
-            </button>
+        ) : (
+          <div className="clay-empty flex-1 flex flex-col items-center justify-center px-6 text-center border-t border-default">
+            <div className="w-14 h-14 rounded-2xl bg-accent-soft text-accent flex items-center justify-center mb-5">
+              <Files size={26} />
+            </div>
+            <h2 className="text-lg font-semibold text-content mb-2">
+              {data?.enabled === false ? t('knowledge_disabled') : t('knowledge_empty')}
+            </h2>
+            <p className="text-sm text-content-tertiary max-w-md mb-6">{t('knowledge_empty_guide')}</p>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-btn bg-accent text-accent-contrast hover:bg-accent-hover text-sm font-medium cursor-pointer transition-colors"
+              >
+                <Upload size={15} />
+                {t('knowledge_import_documents')}
+              </button>
+              <button
+                onClick={() => navigate('/')}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-btn border border-default bg-surface hover:bg-surface-2 text-sm font-medium text-content cursor-pointer transition-colors"
+              >
+                <MessageSquarePlus size={15} />
+                {t('knowledge_go_chat')}
+              </button>
+            </div>
           </div>
-        </div>
+        )}
         {status && (
           <p
             className={`px-6 pb-2 text-xs ${status.error ? 'text-danger' : 'text-content-tertiary'}`}
@@ -959,6 +1043,12 @@ const KnowledgePage: React.FC<KnowledgePageProps> = ({ baseUrl }) => {
               label={t('knowledge_tab_graph')}
               active={tab === 'graph'}
               onClick={() => void switchTab('graph')}
+            />
+            <TabBtn
+              icon={Compass}
+              label={t('knowledge_tab_resources')}
+              active={tab === 'resources'}
+              onClick={() => void switchTab('resources')}
             />
           </div>
           <NewMenu
@@ -1031,13 +1121,61 @@ const KnowledgePage: React.FC<KnowledgePageProps> = ({ baseUrl }) => {
               </div>
             </div>
             <div className="flex-1 overflow-y-auto px-2 pb-3">
-              <Tree
-                data={data}
-                search={search.trim().toLowerCase()}
-                activePath={activePath}
-                onOpen={openDoc}
-                actions={treeActions}
-              />
+              {search.trim() ? (
+                searching ? (
+                  <p className="px-2 py-3 text-xs text-content-tertiary">
+                    {t('knowledge_res_searching')}
+                  </p>
+                ) : searchHits.length ? (
+                  <div className="space-y-1">
+                    {searchHits.map((hit) => {
+                      const tags = [hit.subject, hit.grade, hit.edition, hit.unit]
+                        .filter(Boolean)
+                        .join(' · ')
+                      return (
+                        <button
+                          key={hit.path}
+                          type="button"
+                          onClick={() => {
+                            setSearch('')
+                            openDoc(hit.path, hit.title || hit.path)
+                          }}
+                          className="w-full text-left px-2 py-2 rounded-md hover:bg-surface-2 cursor-pointer transition-colors"
+                        >
+                          <span className="block text-xs font-medium text-content truncate">
+                            {hit.title || hit.path}
+                          </span>
+                          <span className="block text-[10px] text-content-tertiary font-mono truncate">
+                            {hit.path}
+                          </span>
+                          {hit.excerpt && (
+                            <span className="block text-[11px] text-content-secondary mt-0.5 line-clamp-2">
+                              {hit.excerpt}
+                            </span>
+                          )}
+                          {tags && (
+                            <span className="block text-[10px] text-accent truncate mt-0.5">
+                              {tags}
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <p className="px-2 py-3 text-xs text-content-tertiary">
+                    {t('knowledge_res_no_results')}
+                  </p>
+                )
+              ) : (
+                <Tree
+                  data={data}
+                  search={search.trim().toLowerCase()}
+                  activePath={activePath}
+                  onOpen={openDoc}
+                  actions={treeActions}
+                />
+              )}
             </div>
           </div>
 
@@ -1151,7 +1289,7 @@ const KnowledgePage: React.FC<KnowledgePageProps> = ({ baseUrl }) => {
             )}
           </div>
         </div>
-      ) : (
+      ) : tab === 'graph' ? (
         <div className="flex-1 min-h-0 border-t border-default relative">
           {graphLoading ? (
             <div className="absolute inset-0 flex items-center justify-center text-content-tertiary">
@@ -1164,6 +1302,15 @@ const KnowledgePage: React.FC<KnowledgePageProps> = ({ baseUrl }) => {
               {t('knowledge_graph_empty')}
             </div>
           )}
+        </div>
+      ) : (
+        <div className="flex-1 min-h-0 border-t border-default">
+          <KnowledgeResources
+            meta={docMeta}
+            docTitle={docTitle}
+            docPath={activePath}
+            showStatus={showStatus}
+          />
         </div>
       )}
 
@@ -1277,8 +1424,8 @@ const KnowledgeDialog: React.FC<{
   onClose: () => void
   onCreateCategory: (path: string) => Promise<string | null>
   onPickDocCategory: (category: string) => void
-  onCreateDocument: (path: string, content: string) => Promise<string | null>
-  onImport: (files: File[], target: string) => Promise<boolean>
+  onCreateDocument: (path: string, content: string, meta?: KnowledgeMeta) => Promise<string | null>
+  onImport: (files: File[], target: string, meta?: KnowledgeMeta) => Promise<boolean>
   onRenameCategory: (path: string, newPath: string) => Promise<boolean>
   onMoveDocument: (path: string, target: string) => Promise<boolean>
 }> = ({
@@ -1301,8 +1448,19 @@ const KnowledgeDialog: React.FC<{
   const [selected, setSelected] = useState(choices[0] || '')
   const [filename, setFilename] = useState('')
   const [contentInput, setContentInput] = useState('')
+  const [metaSubject, setMetaSubject] = useState('')
+  const [metaGrade, setMetaGrade] = useState('')
+  const [metaEdition, setMetaEdition] = useState('')
+  const [metaUnit, setMetaUnit] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+
+  const metaFor = (): KnowledgeMeta => ({
+    subject: metaSubject.trim(),
+    grade: metaGrade.trim(),
+    edition: metaEdition.trim(),
+    unit: metaUnit.trim(),
+  })
 
   const submit = async () => {
     // Enter in a text field bypasses the disabled Confirm button.
@@ -1332,7 +1490,7 @@ const KnowledgeDialog: React.FC<{
       }
       const safeName = name.endsWith('.md') ? name : `${name}.md`
       setBusy(true)
-      const ok = await onCreateDocument(`${state.category}/${safeName}`, contentInput)
+      const ok = await onCreateDocument(`${state.category}/${safeName}`, contentInput, metaFor())
       setBusy(false)
       if (ok !== null) onClose()
       return
@@ -1340,7 +1498,7 @@ const KnowledgeDialog: React.FC<{
     if (state.kind === 'import') {
       if (!selected) return setError(t('knowledge_field_required'))
       setBusy(true)
-      const ok = await onImport(state.files || [], selected)
+      const ok = await onImport(state.files || [], selected, metaFor())
       setBusy(false)
       if (ok) onClose()
       return
@@ -1441,8 +1599,14 @@ const KnowledgeDialog: React.FC<{
             <textarea
               value={contentInput}
               onChange={(e) => setContentInput(e.target.value)}
-              rows={10}
+              rows={8}
               className="w-full px-3 py-2 rounded-btn border border-strong bg-inset text-sm text-content placeholder:text-content-tertiary focus:outline-none focus:border-accent transition-colors font-mono resize-y"
+            />
+            <MetaFields
+              subject={metaSubject} setSubject={setMetaSubject}
+              grade={metaGrade} setGrade={setMetaGrade}
+              edition={metaEdition} setEdition={setMetaEdition}
+              unit={metaUnit} setUnit={setMetaUnit}
             />
           </>
         )}
@@ -1457,6 +1621,12 @@ const KnowledgeDialog: React.FC<{
             <p className="text-xs text-content-tertiary mt-1.5">
               {categories.length ? t('knowledge_import_hint') : t('knowledge_import_need_category')}
             </p>
+            <MetaFields
+              subject={metaSubject} setSubject={setMetaSubject}
+              grade={metaGrade} setGrade={setMetaGrade}
+              edition={metaEdition} setEdition={setMetaEdition}
+              unit={metaUnit} setUnit={setMetaUnit}
+            />
           </>
         )}
 
@@ -1502,6 +1672,35 @@ const KnowledgeDialog: React.FC<{
           </button>
         </div>
       </div>
+    </div>
+  )
+}
+
+// The resources tab's context tags, captured when a page is created or
+// imported. Optional: an untagged page still works, it just cannot seed a
+// precise search phrase.
+const MetaFields: React.FC<{
+  subject: string
+  setSubject: (v: string) => void
+  grade: string
+  setGrade: (v: string) => void
+  edition: string
+  setEdition: (v: string) => void
+  unit: string
+  setUnit: (v: string) => void
+}> = ({ subject, setSubject, grade, setGrade, edition, setEdition, unit, setUnit }) => {
+  const inputClass =
+    'w-full px-2.5 py-1.5 rounded-btn border border-strong bg-inset text-sm text-content placeholder:text-content-tertiary focus:outline-none focus:border-accent transition-colors'
+  return (
+    <div className="mt-3">
+      <p className="text-xs text-content-secondary mb-1.5">{t('knowledge_res_meta')}</p>
+      <div className="grid grid-cols-2 gap-2">
+        <input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder={t('knowledge_res_subject')} className={inputClass} />
+        <input value={grade} onChange={(e) => setGrade(e.target.value)} placeholder={t('knowledge_res_grade')} className={inputClass} />
+        <input value={edition} onChange={(e) => setEdition(e.target.value)} placeholder={t('knowledge_res_edition')} className={inputClass} />
+        <input value={unit} onChange={(e) => setUnit(e.target.value)} placeholder={t('knowledge_res_unit')} className={inputClass} />
+      </div>
+      <p className="text-[11px] text-content-tertiary mt-1">{t('knowledge_res_meta_hint')}</p>
     </div>
   )
 }

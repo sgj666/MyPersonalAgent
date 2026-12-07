@@ -36,7 +36,9 @@ import type {
   KnowledgeGraph,
   KnowledgeAction,
   KnowledgeImportPayload,
+  KnowledgeMeta,
   KnowledgeReadResult,
+  KnowledgeSearchResult,
   WorkspaceEntry,
   WorkspaceReadResult,
   WorkspaceTree,
@@ -1566,6 +1568,28 @@ class ApiClient {
     return this.request<KnowledgeGraph>(this.scoped('/api/knowledge/graph', agentId))
   }
 
+  /** Chinese substring search over titles and bodies (server-side index). */
+  async searchKnowledge(q: string, agentId?: string, limit = 20): Promise<KnowledgeSearchResult> {
+    const query = `q=${encodeURIComponent(q)}&limit=${limit}`
+    return this.request<KnowledgeSearchResult>(this.scoped(`/api/knowledge/search?${query}`, agentId))
+  }
+
+  async getKnowledgeMeta(path: string, agentId?: string): Promise<KnowledgeMeta> {
+    const res = await this.request<{ status: string; meta?: KnowledgeMeta }>(
+      this.scoped(`/api/knowledge/meta?path=${encodeURIComponent(path)}`, agentId)
+    )
+    return res.meta || {}
+  }
+
+  async updateKnowledgeMeta(path: string, meta: KnowledgeMeta, agentId?: string): Promise<KnowledgeMeta> {
+    const res = await this.knowledgeAction({
+      action: 'update_meta',
+      payload: { path, meta },
+      ...(agentId ? { agent_id: agentId } : {}),
+    })
+    return ((res.payload as { meta?: KnowledgeMeta } | undefined)?.meta) || {}
+  }
+
   async knowledgeAction(req: KnowledgeAction): Promise<Record<string, unknown> & { status: string }> {
     return this.request('/api/knowledge/action', {
       method: 'POST',
@@ -1577,11 +1601,15 @@ class ApiClient {
   async importKnowledge(
     files: File[],
     targetCategory: string,
-    agentId?: string
+    agentId?: string,
+    meta?: KnowledgeMeta
   ): Promise<{ status: string; message?: string; payload?: KnowledgeImportPayload }> {
     const formData = new FormData()
     formData.append('target_category', targetCategory)
     formData.append('conflict_strategy', 'rename')
+    Object.entries(meta || {}).forEach(([key, value]) => {
+      if (value) formData.append(key, value)
+    })
     const scope = (agentId ?? this.activeAgentId) || ''
     if (scope) formData.append('agent_id', scope)
     files.forEach((file) => formData.append('files', file, file.name))

@@ -31,6 +31,10 @@
                                                 class="knowledge-tab px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors duration-150">
                                             <i class="fas fa-diagram-project mr-1.5"></i><span data-i18n="knowledge_tab_graph">图谱</span>
                                         </button>
+                                        <button id="knowledge-tab-resources" onclick="switchKnowledgeTab('resources')"
+                                                class="knowledge-tab px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors duration-150">
+                                            <i class="fas fa-compass mr-1.5"></i><span data-i18n="knowledge_tab_resources">资源</span>
+                                        </button>
                                     </div>
                                     <div id="knowledge-new-menu" class="relative">
                                         <button onclick="toggleKnowledgeNewMenu(event)"
@@ -84,11 +88,12 @@
                                             <div class="px-4 py-3 border-b border-slate-200 dark:border-white/10 flex-shrink-0">
                                                 <div class="relative">
                                                     <i class="fas fa-search absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                                                    <input id="knowledge-search" type="text" placeholder="Search..."
+                                                    <input id="knowledge-search" type="text" placeholder="搜索标题和正文..."
                                                            class="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-lg text-slate-700 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-primary-400/50"
-                                                           oninput="filterKnowledgeTree(this.value)">
+                                                           oninput="onKnowledgeSearchInput(this.value)">
                                                 </div>
                                             </div>
+                                            <div id="knowledge-search-results" class="hidden p-2 overflow-y-auto flex-1 max-h-[50vh] md:max-h-none"></div>
                                             <div id="knowledge-tree" class="p-2 overflow-y-auto flex-1 max-h-[50vh] md:max-h-none"></div>
                                         </div>
                                     </div>
@@ -139,6 +144,95 @@
                                 </div>
                             </div>
 
+                            <!-- Resources panel: external links only. Nothing here
+                                 loads third-party content; the cards hand a search
+                                 phrase to the site in a new tab. -->
+                            <div id="knowledge-panel-resources" class="hidden">
+                                <div class="flex flex-col md:flex-row gap-4 md:gap-6">
+                                    <aside class="w-full md:w-72 flex-shrink-0">
+                                        <div class="bg-panel rounded-xl border border-slate-200 dark:border-white/10 p-4 space-y-3">
+                                            <p class="text-xs text-slate-500 dark:text-slate-400" data-i18n="knowledge_res_context">用当前文档或手动选择，生成检索词。</p>
+                                            <p class="text-[11px] text-slate-400 dark:text-slate-500 truncate" id="knowledge-res-doc-label"></p>
+                                            <div>
+                                                <label class="block text-[11px] text-slate-500 dark:text-slate-400 mb-1" data-i18n="knowledge_res_subject">学科</label>
+                                                <input id="knowledge-res-subject" type="text" list="knowledge-res-subjects"
+                                                       class="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-lg text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-primary-400/50">
+                                                <datalist id="knowledge-res-subjects">
+                                                    <option value="语文"></option><option value="数学"></option><option value="英语"></option>
+                                                    <option value="物理"></option><option value="化学"></option><option value="生物"></option>
+                                                    <option value="政治"></option><option value="历史"></option><option value="地理"></option>
+                                                </datalist>
+                                            </div>
+                                            <div class="grid grid-cols-2 gap-2">
+                                                <div>
+                                                    <label class="block text-[11px] text-slate-500 dark:text-slate-400 mb-1" data-i18n="knowledge_res_grade">年级</label>
+                                                    <input id="knowledge-res-grade" type="text"
+                                                           class="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-lg text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-primary-400/50">
+                                                </div>
+                                                <div>
+                                                    <label class="block text-[11px] text-slate-500 dark:text-slate-400 mb-1" data-i18n="knowledge_res_edition">教材版本</label>
+                                                    <input id="knowledge-res-edition" type="text"
+                                                           class="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-lg text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-primary-400/50">
+                                                </div>
+                                            </div>
+                                            <div>
+                                                <label class="block text-[11px] text-slate-500 dark:text-slate-400 mb-1" data-i18n="knowledge_res_unit">单元 / 知识点</label>
+                                                <input id="knowledge-res-unit" type="text"
+                                                       class="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-lg text-slate-700 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-primary-400/50">
+                                            </div>
+                                        </div>
+                                    </aside>
+
+                                    <section class="flex-1 min-w-0 space-y-4">
+                                        <div class="bg-panel rounded-xl border border-slate-200 dark:border-white/10 p-4">
+                                            <div class="flex flex-col sm:flex-row sm:items-end gap-2">
+                                                <div class="flex-1 min-w-0">
+                                                    <label class="block text-[11px] text-slate-500 dark:text-slate-400 mb-1" data-i18n="knowledge_res_keyword">检索词</label>
+                                                    <input id="knowledge-res-keyword" type="text"
+                                                           class="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-white/5 border border-slate-200 dark:border-white/10 rounded-lg text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-primary-400/50">
+                                                </div>
+                                                <button id="knowledge-res-copy" onclick="copyKnowledgeResKeyword()"
+                                                        class="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 dark:border-white/10 bg-panel hover:bg-slate-50 dark:hover:bg-white/5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer transition-colors">
+                                                    <i class="fas fa-copy text-[11px]"></i><span data-i18n="knowledge_res_copy">复制检索词</span>
+                                                </button>
+                                            </div>
+                                            <p class="text-[11px] text-slate-400 dark:text-slate-500 mt-2" data-i18n="knowledge_res_hint">可手动修改；学科网按学科进入子站，国家平台自动去掉教材版本。</p>
+                                        </div>
+
+                                        <div id="knowledge-res-cards" class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3"></div>
+
+                                        <div class="bg-panel rounded-xl border border-slate-200 dark:border-white/10 p-4">
+                                            <div class="flex items-center justify-between mb-2">
+                                                <h4 class="text-xs font-semibold text-slate-600 dark:text-slate-300" data-i18n="knowledge_res_recent">最近使用</h4>
+                                                <button id="knowledge-res-recent-clear" onclick="clearKnowledgeResRecent()" class="text-[11px] text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 cursor-pointer hidden" data-i18n="knowledge_res_recent_clear">清空</button>
+                                            </div>
+                                            <div id="knowledge-res-recent" class="space-y-2"></div>
+                                        </div>
+
+                                        <p class="text-[11px] text-slate-400 dark:text-slate-500" data-i18n="knowledge_res_footer">外链内容以其站点条款为准。青禾仅提供跳转，不存储、不转载第三方内容。</p>
+                                    </section>
+                                </div>
+                            </div>
+
+                        </div>
+                    </div>
+
+                    <!-- External-link confirmation. Web-only: the desktop client
+                         uses its native confirm dialog. -->
+                    <div id="knowledge-res-confirm" class="hidden fixed inset-0 z-[65] flex items-center justify-center bg-black/40 p-4">
+                        <div class="w-full max-w-md bg-panel border border-slate-200 dark:border-white/10 rounded-xl shadow-xl p-5">
+                            <h3 class="text-sm font-semibold text-slate-800 dark:text-slate-100 mb-2" data-i18n="knowledge_res_leave_title">即将离开工作台</h3>
+                            <p id="knowledge-res-confirm-text" class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed"></p>
+                            <label class="flex items-center gap-2 mt-3 text-xs text-slate-500 dark:text-slate-400 cursor-pointer">
+                                <input id="knowledge-res-confirm-skip" type="checkbox" class="rounded border-slate-300">
+                                <span data-i18n="knowledge_res_leave_skip">不再提示</span>
+                            </label>
+                            <div class="flex justify-end gap-2 mt-4">
+                                <button id="knowledge-res-confirm-cancel" onclick="closeKnowledgeResConfirm()"
+                                        class="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-white/10 text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-white/5 cursor-pointer" data-i18n="cancel">取消</button>
+                                <button id="knowledge-res-confirm-go" onclick="confirmKnowledgeResOpen()"
+                                        class="px-3 py-1.5 rounded-lg bg-primary-500 hover:bg-primary-600 text-white text-xs font-medium cursor-pointer" data-i18n="knowledge_res_leave_ok">在新标签打开</button>
+                            </div>
                         </div>
                     </div>
                 </div>

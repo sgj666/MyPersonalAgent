@@ -28,6 +28,7 @@ from config import conf
 from agent.memory.config import MemoryConfig
 from agent.memory.manager import MemoryManager
 from agent.knowledge.convert import convert_to_markdown
+from agent.knowledge.search_index import KnowledgeSearchIndex
 
 
 class KnowledgeService:
@@ -83,6 +84,70 @@ class KnowledgeService:
         self.knowledge_dir = str(state_dir.knowledge_dir(base=self.workspace_root))
         self._memory_manager = memory_manager
         self.reindex_in_background = reindex_in_background
+        self._search_index = None
+
+    # -- sidecar search index ------------------------------------------------
+    #
+    # The SQLite cache is derived state: a failure to write it must never make
+    # a save look lost. Every helper swallows its exception and lets the next
+    # search rebuild from the files.
+
+    def _index_db_path(self) -> str:
+        from common import state_dir
+
+        # The cache lives beside the knowledge tree it describes, so an Agent
+        # that keeps its own knowledge/ gets its own index for free.
+        return str(state_dir.system_dir(base=str(Path(self.knowledge_dir).parent))
+                   / "knowledge_index.sqlite3")
+
+    def _index(self) -> KnowledgeSearchIndex:
+        if self._search_index is None:
+            self._search_index = KnowledgeSearchIndex(
+                self.knowledge_dir, self._index_db_path())
+        return self._search_index
+
+    def _index_upsert(self, rel_path: str, meta: Optional[dict] = None):
+        try:
+            self._index().index_document(rel_path, meta)
+        except Exception as exc:  # noqa: BLE001 - derived cache
+            logger.warning(f"[KnowledgeService] search index update failed: {exc}")
+
+    def _index_delete(self, paths: Iterable[str]):
+        try:
+            self._index().delete(paths)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"[KnowledgeService] search index delete failed: {exc}")
+
+    def _index_move(self, old_to_new: dict):
+        try:
+            self._index().move(old_to_new)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"[KnowledgeService] search index move failed: {exc}")
+
+    # -- public search / metadata -------------------------------------------
+
+    def search_documents(self, query: str, limit: int = 20,
+                         subject: str = "", grade: str = "") -> dict:
+        """Search titles and bodies; returns ``{items, total}``."""
+        items = self._index().search(query, limit=limit,
+                                     subject=subject, grade=grade)
+        return {"items": items, "total": len(items)}
+
+    def get_metadata(self, path: str) -> dict:
+        rel_path, _ = self._resolve_path(path, kind="document")
+        return self._index().get_meta(rel_path)
+
+    def update_metadata(self, path: str, meta: dict) -> dict:
+        rel_path, full_path = self._resolve_path(path, kind="document", allow_missing=False)
+        self._ensure_not_protected(rel_path)
+        if not full_path.is_file():
+            raise FileNotFoundError(f"file not found: {rel_path}")
+        return self._index().set_meta(rel_path, meta or {})
+
+    def rebuild_search_index(self) -> dict:
+        """Drop and rebuild the cache from the files on disk."""
+        count = self._index().rebuild()
+        return {"rebuild": True, "documents": count}
 
     def _resolve_path(self, rel_path: str, *, kind: Optional[str] = None,
                       allow_missing: bool = True) -> tuple:
@@ -393,7 +458,8 @@ class KnowledgeService:
                 raise ValueError("invalid conflict strategy")
         return rel_path, destination, "write"
 
-    def create_document(self, path: str, content: str = "", overwrite: bool = False) -> dict:
+    def create_document(self, path: str, content: str = "", overwrite: bool = False,
+                        meta: Optional[dict] = None) -> dict:
         rel_path, full_path = self._resolve_path(path, kind="document")
         self._ensure_not_protected(rel_path)
         if len((content or "").encode("utf-8")) > self.MAX_IMPORT_FILE_SIZE:
@@ -406,7 +472,9 @@ class KnowledgeService:
         # Keep index.md in sync before reindexing so it is indexed too.
         self.rebuild_index_md()
         self._reindex(old_paths, force=True)
-        return {"path": rel_path, "created": True, "overwritten": bool(old_paths)}
+        self._index_upsert(rel_path, meta)
+        return {"path": rel_path, "created": True, "overwritten": bool(old_paths),
+                "meta": self._index().get_meta(rel_path)}
 
     def update_document(self, path: str, content: str,
                         expected_mtime: Optional[float] = None) -> dict:
@@ -438,11 +506,13 @@ class KnowledgeService:
         # reindexing to keep the links and the tree in step with the edit.
         self.rebuild_index_md()
         self._reindex([rel_path])
+        self._index_upsert(rel_path)
         return {"path": rel_path, "updated": True,
                 "size": result["size"], "mtime": result["mtime"]}
 
     def import_documents(self, target_category: str, files: Iterable[dict],
-                         conflict_strategy: str = "skip") -> dict:
+                         conflict_strategy: str = "skip",
+                         meta: Optional[dict] = None) -> dict:
         if not isinstance(files, list):
             raise ValueError("files must be a list")
         # No category is the normal state of a fresh knowledge base; do not
@@ -485,7 +555,7 @@ class KnowledgeService:
                     raw = (content_bytes.encode("utf-8") if isinstance(content_bytes, str)
                            else bytes(content_bytes))
                     job = self._queue_import(filename, target_category, raw,
-                                             conflict_strategy)
+                                             conflict_strategy, meta)
                     results.append({"filename": filename, "path": job["path"],
                                     "status": "queued", "job": job["id"]})
                     queued += 1
@@ -509,6 +579,7 @@ class KnowledgeService:
                 write_text_atomic(destination, content, newline="")
                 if old_exists:
                     old_paths.append(rel_path)
+                self._index_upsert(rel_path, meta)
                 imported += 1
                 results.append({"filename": filename, "path": rel_path, "status": "imported",
                                 "overwritten": old_exists})
@@ -528,7 +599,7 @@ class KnowledgeService:
     SLOW_IMPORT_SUFFIXES = (".pdf", ".docx")
 
     def _queue_import(self, filename: str, target_category: str, raw: bytes,
-                      conflict_strategy: str) -> dict:
+                      conflict_strategy: str, meta: Optional[dict] = None) -> dict:
         """Register a conversion job and hand it to the single worker."""
         import uuid
 
@@ -544,6 +615,8 @@ class KnowledgeService:
             "started": time.time(),
             "finished": 0.0,
         }
+        if meta:
+            job["meta"] = dict(meta)
         with self._import_jobs_lock:
             self._import_jobs[job_id] = job
             # Keep the registry from growing across a long session.
@@ -555,7 +628,8 @@ class KnowledgeService:
             return job
 
         worker = type(self)._ensure_import_worker()
-        worker.submit(self._convert_import, job_id, self.workspace_root, filename, raw, rel_path)
+        worker.submit(self._convert_import, job_id, self.workspace_root, filename, raw,
+                      rel_path, meta)
         return job
 
     @classmethod
@@ -570,7 +644,7 @@ class KnowledgeService:
         return cls._import_worker
 
     def _convert_import(self, job_id: str, root: str, filename: str, raw: bytes,
-                        rel_path: str) -> None:
+                        rel_path: str, meta: Optional[dict] = None) -> None:
         job = self._job(job_id)
         if job is not None:
             job["status"] = "converting"
@@ -589,6 +663,7 @@ class KnowledgeService:
             write_text_atomic(destination, content, newline="")
             service.rebuild_index_md()
             service._reindex([rel_path], force=True)
+            service._index_upsert(rel_path, meta)
             if job is not None:
                 job.update(status="done", finished=time.time(),
                            size=destination.stat().st_size)
@@ -672,6 +747,7 @@ class KnowledgeService:
         renamed = {f"{old_rel}/{p}": f"{new_rel}/{p}" for p in old_documents}
         self.rebuild_index_md(renamed=renamed)
         self._reindex(renamed.keys())
+        self._index_move(renamed)
         return {"old_path": old_rel, "path": new_rel, "moved_documents": len(old_documents)}
 
     def delete_category(self, path: str, confirm: bool = False) -> dict:
@@ -693,6 +769,7 @@ class KnowledgeService:
             return {"path": rel_path, "deleted": False, "reason": "not_found"}
         self.rebuild_index_md()
         self._reindex(documents)
+        self._index_delete(documents)
         return {"path": rel_path, "deleted": True, "deleted_documents": len(documents)}
 
     def delete_documents(self, paths: Iterable[str]) -> dict:
@@ -726,6 +803,7 @@ class KnowledgeService:
             if removed_files:
                 self.rebuild_index_md()
             self._reindex(deleted)
+            self._index_delete(deleted)
         return {"results": results, "deleted": sum(1 for item in results if item["deleted"])}
 
     def move_documents(self, paths: Iterable[str], target_category: str) -> dict:
@@ -764,6 +842,7 @@ class KnowledgeService:
             if moved:
                 self.rebuild_index_md(renamed=moved)
             self._reindex(moved.keys())
+            self._index_move(moved)
         return {"results": results, "moved": len(moved)}
 
     # ------------------------------------------------------------------
@@ -883,6 +962,9 @@ class KnowledgeService:
             # the one update_document would enforce on the way back in.
             "editable": (rel_path not in self.PROTECTED_FILES
                          and stat.st_size <= MAX_TEXT_BYTES),
+            # The resources tab seeds its search terms from this; the index is
+            # the only place the metadata lives (the Markdown stays untouched).
+            "meta": self.get_metadata(rel_path),
         }
 
     # ------------------------------------------------------------------
@@ -1028,7 +1110,8 @@ class KnowledgeService:
                 result = self.move_documents(payload.get("paths") or [], payload.get("target_category"))
             elif action == "create_document":
                 result = self.create_document(payload.get("path"), payload.get("content", ""),
-                                              payload.get("overwrite", False))
+                                              payload.get("overwrite", False),
+                                              payload.get("meta"))
             elif action == "update_document":
                 result = self.update_document(payload.get("path"), payload.get("content"),
                                               payload.get("expected_mtime"))
@@ -1036,6 +1119,10 @@ class KnowledgeService:
                 return {"action": action, "code": 200, "message": "success",
                         "payload": self.import_jobs()}
 
+            elif action == "update_meta":
+                result = self.update_metadata(payload.get("path"), payload.get("meta") or {})
+            elif action == "rebuild_search_index":
+                result = self.rebuild_search_index()
             elif action == "import_documents":
                 result = self.import_documents(
                     payload.get("target_category"),

@@ -78,6 +78,86 @@ class KnowledgeGraphHandler:
             return json.dumps({"nodes": [], "links": []})
 
 
+class KnowledgeSearchHandler:
+    """Chinese substring search over titles and bodies.
+
+    The index is a rebuildable sidecar (SQLite beside the knowledge tree); a
+    missing or unreadable cache is rebuilt from the files on the first query.
+    """
+
+    def GET(self):
+        _require_auth()
+        web.header('Content-Type', 'application/json; charset=utf-8')
+        try:
+            from agent.knowledge.service import KnowledgeService
+            params = web.input(agent_id='', q='', subject='', grade='', limit='20')
+            svc = KnowledgeService(
+                _get_workspace_root(agent_id=_request_agent_id(params))
+            )
+            result = svc.search_documents(
+                params.q,
+                limit=_int_param(params.limit, 20),
+                subject=(params.subject or '').strip(),
+                grade=(params.grade or '').strip(),
+            )
+            return json.dumps({"status": "success", **result}, ensure_ascii=False)
+        except Exception as e:
+            logger.error(f"[WebChannel] Knowledge search error: {e}")
+            return json.dumps({"status": "error", "message": str(e),
+                               "items": [], "total": 0}, ensure_ascii=False)
+
+
+class KnowledgeMetaHandler:
+    """Read/write the subject / grade / edition / unit a page is tagged with.
+
+    The metadata lives in the search index, never in the Markdown file, so the
+    document tree, exports and the Agent see exactly the page the teacher wrote.
+    """
+
+    def GET(self):
+        _require_auth()
+        web.header('Content-Type', 'application/json; charset=utf-8')
+        try:
+            from agent.knowledge.service import KnowledgeService
+            params = web.input(path='', agent_id='')
+            svc = KnowledgeService(
+                _get_workspace_root(agent_id=_request_agent_id(params))
+            )
+            return json.dumps({"status": "success", "path": params.path,
+                               "meta": svc.get_metadata(params.path)},
+                              ensure_ascii=False)
+        except (ValueError, FileNotFoundError) as e:
+            return json.dumps({"status": "error", "message": str(e)})
+        except Exception as e:
+            logger.error(f"[WebChannel] Knowledge meta read error: {e}")
+            return json.dumps({"status": "error", "message": str(e)})
+
+    def POST(self):
+        _require_auth()
+        web.header('Content-Type', 'application/json; charset=utf-8')
+        try:
+            body = json.loads(web.data() or b"{}")
+            from agent.knowledge.service import KnowledgeService
+            svc = KnowledgeService(
+                _get_workspace_root(agent_id=_request_agent_id(body))
+            )
+            meta = svc.update_metadata(body.get("path"), body.get("meta") or {})
+            return json.dumps({"status": "success", "path": body.get("path"),
+                               "meta": meta}, ensure_ascii=False)
+        except (ValueError, FileNotFoundError) as e:
+            return json.dumps({"status": "error", "message": str(e)})
+        except Exception as e:
+            logger.error(f"[WebChannel] Knowledge meta write error: {e}")
+            return json.dumps({"status": "error", "message": str(e)})
+
+
+def _int_param(value, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
 class KnowledgeActionHandler:
     def POST(self):
         _require_auth()
@@ -121,6 +201,13 @@ class KnowledgeImportHandler:
             agent_id = _scoped_agent_id(params)
             target_category = _first_value(params, "target_category", "")
             conflict_strategy = _first_value(params, "conflict_strategy", "skip")
+            # Optional tags for the resources tab; they live in the search
+            # index beside the page, never in the Markdown file.
+            meta = {
+                field: (_first_value(params, field, "") or "").strip()
+                for field in ("subject", "grade", "edition", "unit")
+                if (_first_value(params, field, "") or "").strip()
+            }
             uploaded = list(params.get("files") or []) + list(params.get("file") or [])
             if not uploaded:
                 return json.dumps({"status": "error", "code": 400, "message": "No files uploaded", "payload": None})
@@ -159,6 +246,7 @@ class KnowledgeImportHandler:
                 "target_category": target_category,
                 "conflict_strategy": conflict_strategy,
                 "files": files,
+                "meta": meta,
             })
             return json.dumps({
                 "status": "success" if result["code"] < 300 else "error",

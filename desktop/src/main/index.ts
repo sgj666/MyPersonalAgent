@@ -984,6 +984,19 @@ function setupIPC() {
     if (targetPath) shell.showItemInFolder(targetPath)
   })
 
+  // External links go to the user's browser, never into the app window (an
+  // in-app navigation would look like embedding a third-party site). http(s)
+  // only: a renderer must not be able to launch arbitrary schemes.
+  ipcMain.handle('open-external', async (_event, url: string) => {
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return false
+    try {
+      await shell.openExternal(url)
+      return true
+    } catch {
+      return false
+    }
+  })
+
   // Custom window controls (used by Windows frameless titlebar)
   ipcMain.handle('window-minimize', () => mainWindow?.minimize())
   ipcMain.handle('window-maximize', () => {
