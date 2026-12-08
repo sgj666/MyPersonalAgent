@@ -55,6 +55,7 @@ jobs:
           tags: ghcr.io/${{ github.repository_owner }}/openmaic:${{ inputs.image_tag }}
           build-args: |
             NPM_REGISTRY=https://registry.npmjs.org
+            NEXT_PUBLIC_WORKBENCH_ENABLED=true
             NEXT_PUBLIC_MAIC_EDITOR_ENABLED=true
             NEXT_PUBLIC_COURSEWARE_REFERENCE_ENABLED=true
             NEXT_PUBLIC_ENABLE_PPTX_IMPORT=true
