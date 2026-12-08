@@ -14,11 +14,11 @@ on:
       ref:
         description: "OpenMAIC git ref (tag or branch)"
         type: string
-        default: "v1.6.1"
+        default: "qinghe"
       image_tag:
         description: "Tag for ghcr.io/<owner>/openmaic"
         type: string
-        default: "v1.6.1"
+        default: "qinghe"
 
 permissions:
   contents: read
@@ -32,7 +32,7 @@ jobs:
       - name: Checkout OpenMAIC
         uses: actions/checkout@v4
         with:
-          repository: THU-MAIC/OpenMAIC
+          repository: sgj666/OpenMAIC
           ref: ${{ inputs.ref }}
           path: app
 
@@ -55,5 +55,9 @@ jobs:
           tags: ghcr.io/${{ github.repository_owner }}/openmaic:${{ inputs.image_tag }}
           build-args: |
             NPM_REGISTRY=https://registry.npmjs.org
+            NEXT_PUBLIC_MAIC_EDITOR_ENABLED=true
+            NEXT_PUBLIC_COURSEWARE_REFERENCE_ENABLED=true
+            NEXT_PUBLIC_ENABLE_PPTX_IMPORT=true
+            NEXT_PUBLIC_ENABLE_VIDEO_EXPORT=true
           cache-from: type=gha
           cache-to: type=gha,mode=max
