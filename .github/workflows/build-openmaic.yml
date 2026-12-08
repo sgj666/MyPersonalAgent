@@ -58,6 +58,7 @@ jobs:
             NEXT_PUBLIC_MAIC_EDITOR_ENABLED=true
             NEXT_PUBLIC_COURSEWARE_REFERENCE_ENABLED=true
             NEXT_PUBLIC_ENABLE_PPTX_IMPORT=true
-            NEXT_PUBLIC_ENABLE_VIDEO_EXPORT=true
+            # Video export stays off: it needs the render-service container
+            # (headless Chromium) and this host cannot spare the memory.
           cache-from: type=gha
           cache-to: type=gha,mode=max
