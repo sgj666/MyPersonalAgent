@@ -169,17 +169,22 @@ jobs:
       # into PATH by python-manager.
       - name: Bundle ripgrep binary (Windows only)
         if: matrix.platform == 'win'
-        shell: bash
+        # PowerShell, not `unzip`: the Windows runner's Git Bash has no unzip
+        # binary (exit 127), and its tar is GNU tar, which cannot read a zip.
+        # Expand-Archive ships with Windows.
+        shell: pwsh
         env:
           RG_VERSION: "15.2.0"
         run: |
-          set -euo pipefail
-          mkdir -p desktop/resources/bin
-          url="https://github.com/BurntSushi/ripgrep/releases/download/${RG_VERSION}/ripgrep-${RG_VERSION}-x86_64-pc-windows-msvc.zip"
-          curl -fL "$url" -o rg.zip
-          # -j flatten, -o overwrite; grab just the rg.exe from the archive.
-          unzip -j -o rg.zip '*/rg.exe' -d desktop/resources/bin
-          ls -l desktop/resources/bin
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path desktop/resources/bin | Out-Null
+          $url = "https://github.com/BurntSushi/ripgrep/releases/download/$env:RG_VERSION/ripgrep-$env:RG_VERSION-x86_64-pc-windows-msvc.zip"
+          Invoke-WebRequest -Uri $url -OutFile rg.zip
+          Expand-Archive -Path rg.zip -DestinationPath rg-extract -Force
+          $rg = Get-ChildItem rg-extract -Recurse -Filter rg.exe | Select-Object -First 1
+          if (-not $rg) { throw "rg.exe not found in the ripgrep archive" }
+          Copy-Item $rg.FullName desktop/resources/bin/rg.exe -Force
+          Get-ChildItem desktop/resources/bin
 
       - name: Write version into package.json
         working-directory: desktop
