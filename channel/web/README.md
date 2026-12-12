@@ -315,6 +315,7 @@ auth), see `tests/test_web_console_routing.py`.
 | File | Responsibility |
 |---|---|
 | `chat/state.js` | Session and streaming state, history loading, attachments, `agent_id` injection into `fetch` |
+| `chat/example-cards.js` | Welcome-screen suggestion cards: one spec for the first load and every new chat, copy filled from the teacher's profile |
 | `chat/context-usage.js` | Usage popover on the clear-context button and compaction |
 | `chat/workspace-selector.js` | Project selector above the input and the file picker dialog |
 | `chat/session-settings.js` | Per-session permission mode and model: the two chips under the input |

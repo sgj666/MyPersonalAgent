@@ -379,22 +379,6 @@ chatInput.addEventListener('blur', () => {
     setTimeout(hideSlashMenu, 150);
 });
 
-document.querySelectorAll('.example-card').forEach(card => {
-    card.addEventListener('click', () => {
-        // data-send overrides the visible text (e.g. show "查看全部命令" but send "/help")
-        const sendText = card.dataset.send;
-        if (sendText) {
-            chatInput.value = sendText;
-            chatInput.dispatchEvent(new Event('input'));
-            chatInput.focus();
-            return;
-        }
-        const textEl = card.querySelector('[data-i18n*="text"]');
-        if (textEl) {
-            chatInput.value = textEl.textContent;
-            chatInput.dispatchEvent(new Event('input'));
-            chatInput.focus();
-        }
-    });
-});
+/* The welcome cards (#example-cards) are rendered by chat/example-cards.js and
+   re-rendered on profile/language changes; their click is delegated there. */
 

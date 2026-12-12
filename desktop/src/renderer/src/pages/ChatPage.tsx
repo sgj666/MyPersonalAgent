@@ -8,6 +8,9 @@ import {
   CalendarDays,
   ChartLine,
   Users,
+  SpellCheck,
+  Mic,
+  BookOpen,
   type LucideIcon,
 } from 'lucide-react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -28,37 +31,43 @@ import { useWorkspaceStore } from '../store/workspaceStore'
 import { startNewChat } from '../lib/newChat'
 import { PREFILL_EVENT } from '../store/draftStore'
 import { followingAfterUserScroll, shouldApplyBottomScroll, shouldFollowContentChange, shouldShowScrollToBottom } from '../lib/chatScroll'
+import {
+  SUGGESTION_KEYS,
+  suggestionCopy,
+  suggestionVars,
+  type SuggestionProfile,
+} from '../lib/suggestionCards'
 
 interface ChatPageProps {
   baseUrl: string
 }
 
-// Welcome-screen suggestion cards (aligned with the web console: 6 cards).
-// `send` overrides the text dropped into the input (e.g. show "View all commands"
-// but fill "/help"); otherwise the card's *_text is used.
-// Icon + accent color per card, aligned with the web console palette.
-const SUGGESTIONS: {
-  key: string
-  send?: string
-  icon: LucideIcon
-  iconClass: string
-  bgClass: string
-}[] = [
-  { key: 'example_lesson', icon: FileText, iconClass: 'text-emerald-600', bgClass: 'bg-emerald-500/10' },
-  { key: 'example_deck', icon: Presentation, iconClass: 'text-orange-500', bgClass: 'bg-orange-500/10' },
-  { key: 'example_homework', icon: ClipboardList, iconClass: 'text-sky-600', bgClass: 'bg-sky-500/10' },
-  { key: 'example_today', icon: CalendarDays, iconClass: 'text-amber-600', bgClass: 'bg-amber-500/10' },
-  { key: 'example_scores', icon: ChartLine, iconClass: 'text-violet-500', bgClass: 'bg-violet-500/10' },
-  { key: 'example_class', icon: Users, iconClass: 'text-rose-500', bgClass: 'bg-rose-500/10' },
-]
+// Welcome-screen suggestion cards (aligned with the web console: 9 cards).
+// Copy comes from i18n.ts, filled with the teacher's profile when it is known;
+// see lib/suggestionCards.ts. Icon + accent color per card, aligned with the
+// web console palette.
+const SUGGESTION_ICONS: Record<
+  string,
+  { icon: LucideIcon; iconClass: string; bgClass: string }
+> = {
+  example_lesson: { icon: FileText, iconClass: 'text-emerald-600', bgClass: 'bg-emerald-500/10' },
+  example_deck: { icon: Presentation, iconClass: 'text-orange-500', bgClass: 'bg-orange-500/10' },
+  example_homework: { icon: ClipboardList, iconClass: 'text-sky-600', bgClass: 'bg-sky-500/10' },
+  example_dictation: { icon: SpellCheck, iconClass: 'text-teal-600', bgClass: 'bg-teal-500/10' },
+  example_talk: { icon: Mic, iconClass: 'text-indigo-500', bgClass: 'bg-indigo-500/10' },
+  example_textbook: { icon: BookOpen, iconClass: 'text-cyan-600', bgClass: 'bg-cyan-500/10' },
+  example_today: { icon: CalendarDays, iconClass: 'text-amber-600', bgClass: 'bg-amber-500/10' },
+  example_scores: { icon: ChartLine, iconClass: 'text-violet-500', bgClass: 'bg-violet-500/10' },
+  example_class: { icon: Users, iconClass: 'text-rose-500', bgClass: 'bg-rose-500/10' },
+}
 
 const useProductSuggestions = product.chat?.useSuggestions ?? (() => null)
 
-function useSuggestionCards() {
+function useSuggestionCards(profile: SuggestionProfile | null) {
   const custom = useProductSuggestions()
   if (custom) {
     return custom.map((s, i) => {
-      const base = SUGGESTIONS[i % SUGGESTIONS.length]
+      const base = SUGGESTION_ICONS[SUGGESTION_KEYS[i % SUGGESTION_KEYS.length]]
       return {
         key: `custom-${i}`,
         title: s.title,
@@ -71,9 +80,10 @@ function useSuggestionCards() {
       }
     })
   }
-  return SUGGESTIONS.map(({ key, send, icon, iconClass, bgClass }) => {
-    const text = t(`${key}_text` as Parameters<typeof t>[0])
-    return { key, title: t(`${key}_title` as Parameters<typeof t>[0]), text, prompt: send ?? text, icon, iconClass, bgClass, onSelect: undefined }
+  const vars = suggestionVars(profile)
+  return SUGGESTION_KEYS.map((key) => {
+    const { title, text } = suggestionCopy(key, (k) => t(k), vars)
+    return { key, title, text, prompt: text, ...SUGGESTION_ICONS[key], onSelect: undefined }
   })
 }
 
@@ -92,7 +102,22 @@ const ChatPage: React.FC<ChatPageProps> = ({ baseUrl }) => {
   const ensureSession = useChatStore((s) => s.ensureSession)
   const clearContext = useChatStore((s) => s.clearContext)
   const wsOnSessionSwitch = useWorkspaceStore((s) => s.onSessionSwitch)
-  const suggestions = useSuggestionCards()
+  // The welcome cards' copy names the teacher's subject/class/textbook; an
+  // empty or failed profile simply leaves the generic lines in place.
+  const [teacherProfile, setTeacherProfile] = useState<SuggestionProfile | null>(null)
+  useEffect(() => {
+    let alive = true
+    apiClient
+      .getTeachingProfile()
+      .then((profile) => {
+        if (alive) setTeacherProfile(profile)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [baseUrl])
+  const suggestions = useSuggestionCards(teacherProfile)
 
   const messages = session?.messages ?? []
   const isStreaming = session?.isStreaming ?? false
