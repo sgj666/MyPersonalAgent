@@ -1,6 +1,7 @@
 import { BrowserWindow, desktopCapturer, ipcMain, screen, shell, systemPreferences } from 'electron'
 import path from 'path'
 import { selectionToCrop, type Rect } from './screenshot-geometry'
+import { exclusive } from './screenshot-lock'
 
 /** Overlay texts, supplied by the renderer so they follow its i18n. */
 interface OverlayLabels {
@@ -171,6 +172,13 @@ function pickSelection(display: Electron.Display, backdrop: string, labels: Over
       },
     })
     overlay.setAlwaysOnTop(true, 'screen-saver')
+    // macOS only: without it the overlay stays on the Space it was created on,
+    // so over a full-screen app (or another display's Space) it is invisible
+    // while the main window is already hidden. skipTransformProcessType keeps
+    // the Dock icon. Windows has no Spaces; a topmost window is enough there.
+    if (process.platform === 'darwin') {
+      overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
+    }
     overlay.setBounds(display.bounds)
 
     let settled = false
@@ -201,8 +209,7 @@ function pickSelection(display: Electron.Display, backdrop: string, labels: Over
   })
 }
 
-async function captureScreenshot(win: BrowserWindow | null, options: ScreenshotOptions): Promise<ScreenshotResult> {
-  if (active) return { ok: false, error: 'busy' }
+async function runCapture(win: BrowserWindow | null, options: ScreenshotOptions): Promise<ScreenshotResult> {
   if (!hasScreenAccess()) {
     // Asking for sources is what makes macOS show its prompt and list the app
     // under Screen Recording; the image it returns without access is useless.
@@ -229,12 +236,21 @@ async function captureScreenshot(win: BrowserWindow | null, options: ScreenshotO
     console.error('[Electron] Screenshot failed:', err)
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
   } finally {
+    // Whatever went wrong, never leave a topmost overlay behind or the main
+    // window hidden.
+    const leftover = active?.overlay
+    active = null
+    if (leftover && !leftover.isDestroyed()) leftover.destroy()
     if (win && !win.isDestroyed()) {
       if (shouldHide) win.show()
       win.focus()
     }
   }
 }
+
+// One capture at a time: a second click while the window is still hiding would
+// otherwise open a second overlay that nothing can close.
+const captureScreenshot = exclusive(runCapture, (): ScreenshotResult => ({ ok: false, error: 'busy' }))
 
 export function setupScreenshotIPC(): void {
   ipcMain.handle('screenshot-capture', (event, options: ScreenshotOptions) =>
