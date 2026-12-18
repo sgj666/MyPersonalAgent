@@ -38,7 +38,7 @@ app.whenReady().then(async () => {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'X-Frame-Options': 'SAMEORIGIN' })
     res.end(FRAMED)
   })
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  await new Promise((resolve) => server.listen(0, resolve))
   const base = `http://127.0.0.1:${server.address().port}`
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cow-frame-'))
   const hostPath = path.join(dir, 'host.html')
@@ -51,10 +51,17 @@ app.whenReady().then(async () => {
     assert.equal(await frames(plain, hostPath, fileUrl), false, 'the proxy header blocks the frame (the bug)')
 
     const fixed = session.fromPartition('frame-fixed')
-    allowBackendFraming(fixed)
+    let backend = base
+    allowBackendFraming(fixed, () => backend)
     assert.equal(await frames(fixed, hostPath, fileUrl), true, '/api/file frames')
     assert.equal(await frames(fixed, hostPath, previewUrl), true, '/preview frames')
     assert.equal(await frames(fixed, hostPath, `${base}/chat`), false, 'the console itself stays unframeable')
+    // Same server reached as another host: not the backend, header stays.
+    const otherHost = fileUrl.replace('127.0.0.1', 'localhost')
+    assert.equal(await frames(fixed, hostPath, otherHost), false, 'a non-backend host keeps its header')
+    backend = base.replace('127.0.0.1', 'localhost')
+    assert.equal(await frames(fixed, hostPath, otherHost), true, 'follows a backend switch')
+    assert.equal(await frames(fixed, hostPath, fileUrl), false, 'the previous backend is no longer trusted')
     console.log('frame-headers: ok')
     app.exit(0)
   } catch (err) {
