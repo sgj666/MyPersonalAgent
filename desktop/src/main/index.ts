@@ -11,6 +11,7 @@ import { initUpdater, checkForUpdates, startDownload, quitAndInstall, setUpdateL
 import { setupThemeIPC, loadAppConfig } from './themes'
 import { setupHttpRelayIPC } from './http-relay'
 import { exportImage, exportPdf } from './export'
+import { setupScreenshotIPC } from './screenshot'
 import {
   setupAppIconIPC,
   applyCachedAppIcon,
@@ -1247,6 +1248,7 @@ app.whenReady().then(async () => {
   setupIPC()
   setupThemeIPC(() => pythonBackend?.getDataDir() ?? '')
   setupHttpRelayIPC()
+  setupScreenshotIPC()
   setupAppIconIPC({ getWindow: () => mainWindow, getTray })
   createWindow()
   buildAppMenu(() => mainWindow)
