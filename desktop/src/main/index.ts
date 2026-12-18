@@ -10,6 +10,7 @@ import { createTray, destroyTray, getTray } from './tray'
 import { initUpdater, checkForUpdates, startDownload, quitAndInstall, setUpdateLanguage, setUpdateFeedQuery } from './updater'
 import { setupThemeIPC, loadAppConfig } from './themes'
 import { setupHttpRelayIPC } from './http-relay'
+import { allowBackendFraming } from './frame-headers'
 import { exportImage, exportPdf } from './export'
 import { setupScreenshotIPC } from './screenshot'
 import {
@@ -1209,6 +1210,7 @@ function serveExcalidrawAssets() {
 
 app.whenReady().then(async () => {
   serveExcalidrawAssets()
+  allowBackendFraming(session.defaultSession)
   // Set Dock icon on macOS (PNG is most reliable for nativeImage)
   if (process.platform === 'darwin') {
     const pngPath = getIconPath('png')
