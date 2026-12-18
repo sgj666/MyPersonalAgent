@@ -1210,7 +1210,11 @@ function serveExcalidrawAssets() {
 
 app.whenReady().then(async () => {
   serveExcalidrawAssets()
-  allowBackendFraming(session.defaultSession)
+  allowBackendFraming(session.defaultSession, () => {
+    const server = getServerConfig()
+    if (server.mode === 'remote') return server.url
+    return pythonBackend ? `http://127.0.0.1:${pythonBackend.getPort()}` : ''
+  })
   // Set Dock icon on macOS (PNG is most reliable for nativeImage)
   if (process.platform === 'darwin') {
     const pngPath = getIconPath('png')
