@@ -10,7 +10,9 @@ import { createTray, destroyTray, getTray } from './tray'
 import { initUpdater, checkForUpdates, startDownload, quitAndInstall, setUpdateLanguage, setUpdateFeedQuery } from './updater'
 import { setupThemeIPC, loadAppConfig } from './themes'
 import { setupHttpRelayIPC } from './http-relay'
+import { allowBackendFraming } from './frame-headers'
 import { exportImage, exportPdf } from './export'
+import { setupScreenshotIPC } from './screenshot'
 import {
   setupAppIconIPC,
   applyCachedAppIcon,
@@ -1208,6 +1210,11 @@ function serveExcalidrawAssets() {
 
 app.whenReady().then(async () => {
   serveExcalidrawAssets()
+  allowBackendFraming(session.defaultSession, () => {
+    const server = getServerConfig()
+    if (server.mode === 'remote') return server.url
+    return pythonBackend ? `http://127.0.0.1:${pythonBackend.getPort()}` : ''
+  })
   // Set Dock icon on macOS (PNG is most reliable for nativeImage)
   if (process.platform === 'darwin') {
     const pngPath = getIconPath('png')
@@ -1247,6 +1254,7 @@ app.whenReady().then(async () => {
   setupIPC()
   setupThemeIPC(() => pythonBackend?.getDataDir() ?? '')
   setupHttpRelayIPC()
+  setupScreenshotIPC()
   setupAppIconIPC({ getWindow: () => mainWindow, getTray })
   createWindow()
   buildAppMenu(() => mainWindow)

@@ -83,6 +83,13 @@ export interface ElectronAPI {
   /** Screenshot a CSS-pixel rectangle of the live window (deck + nothing else). */
   captureRegion?: (rect: { x: number; y: number; width: number; height: number }) => Promise<{ ok: boolean; dataUrl?: string; error?: string }>
   exportPdf?: (options: PdfExportOptions) => Promise<ExportResult<{ path: string }>>
+  /** Let the user drag a region of the screen under the cursor; resolves with a PNG data URL. */
+  captureScreenshot?: (options: {
+    hideWindow: boolean
+    labels: { hint: string; confirm: string; cancel: string }
+  }) => Promise<{ ok: boolean; dataUrl?: string; canceled?: boolean; error?: string }>
+  /** Open the macOS Screen Recording privacy pane (no-op elsewhere). */
+  openScreenCaptureSettings?: () => Promise<void>
   /** Download a server-rendered HTML, then print/capture it locally. */
   exportRemoteHtml?: (request: RemoteExportRequest) => Promise<RemoteExportResult>
   /** Put an image already on this disk on the clipboard (server mode). */
