@@ -160,7 +160,10 @@ def test_desktop_publish_config_points_at_github_release():
     flavor = json.loads(
         (REPO_ROOT / "desktop" / "flavors" / "teacher-workbench" / "app-config.json").read_text()
     )
-    assert flavor["updateFeedUrl"] == [GITHUB_FEED]
+    # China-facing builds cannot reach github.com directly; the mirror is tried
+    # first and direct GitHub stays as the last-resort fallback (see updater.ts
+    # failover list).
+    assert flavor["updateFeedUrl"] == ["https://gh-proxy.com/" + GITHUB_FEED, GITHUB_FEED]
 
     flavor_js = (REPO_ROOT / "desktop" / "scripts" / "apply-flavor.mjs").read_text()
     assert "myqcloud" not in flavor_js
