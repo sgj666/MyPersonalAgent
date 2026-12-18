@@ -1,5 +1,6 @@
 import * as electron from 'electron'
 import type { ExportResult, ImageExportOptions, PdfExportOptions } from './export'
+import type { ScreenshotOptions, ScreenshotResult } from './screenshot'
 
 const { contextBridge, ipcRenderer } = electron
 
@@ -49,6 +50,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
   captureRegion: (rect: { x: number; y: number; width: number; height: number }) =>
     ipcRenderer.invoke('capture-region', rect) as Promise<{ ok: boolean; dataUrl?: string; error?: string }>,
   exportPdf: (options: PdfExportOptions) => ipcRenderer.invoke('export-pdf', options) as Promise<ExportResult<{ path: string }>>,
+  // Region screenshot of the screen under the cursor (chat composer).
+  captureScreenshot: (options: ScreenshotOptions) =>
+    ipcRenderer.invoke('screenshot-capture', options) as Promise<ScreenshotResult>,
+  openScreenCaptureSettings: () => ipcRenderer.invoke('screenshot-open-settings') as Promise<void>,
+  // Used only by the screenshot overlay window, which shares this preload.
+  screenshotOverlayInit: () => ipcRenderer.invoke('screenshot-overlay-init'),
+  screenshotOverlayDone: (selection: { x: number; y: number; width: number; height: number } | null) =>
+    ipcRenderer.invoke('screenshot-overlay-done', selection),
 
   // Each listener registrar returns an unsubscribe fn so renderers can clean
   // up on unmount / effect re-run and avoid accumulating duplicate handlers.

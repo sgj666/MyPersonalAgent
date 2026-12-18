@@ -8,7 +8,9 @@ import {
   Loader2,
   AtSign,
   Folder,
-  Mic
+  Mic,
+  Scissors,
+  ChevronDown
 } from 'lucide-react'
 import { t } from '../i18n'
 import { product } from '@product'
@@ -36,6 +38,17 @@ const micSupported =
   typeof navigator !== 'undefined' &&
   !!navigator.mediaDevices?.getUserMedia &&
   typeof window.MediaRecorder !== 'undefined'
+
+// "Hide this window while capturing" is remembered across launches; on unless
+// the user turned it off.
+const SCREENSHOT_HIDE_KEY = 'cow_screenshot_hide_window'
+
+function dataUrlToFile(dataUrl: string, name: string): File {
+  const [head, base64] = dataUrl.split(',')
+  const mime = head.match(/^data:([^;]+)/)?.[1] || 'image/png'
+  const bytes = Uint8Array.from(atob(base64), (ch) => ch.charCodeAt(0))
+  return new File([bytes], name, { type: mime })
+}
 
 interface SlashCommand {
   cmd: string
@@ -684,6 +697,57 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
     }
   }
 
+  // Region screenshot (desktop only): the main process hides this window if
+  // asked, lets the user drag a rectangle, and hands back a PNG that then goes
+  // through the same upload path as a pasted image.
+  const captureScreenshot = window.electronAPI?.captureScreenshot
+  const [screenshotHide, setScreenshotHide] = useState(() => localStorage.getItem(SCREENSHOT_HIDE_KEY) !== '0')
+  const [screenshotMenuOpen, setScreenshotMenuOpen] = useState(false)
+  const [screenshotBusy, setScreenshotBusy] = useState(false)
+  const [screenshotDenied, setScreenshotDenied] = useState(false)
+  const screenshotMenuRef = useRef<HTMLDivElement>(null)
+
+  const toggleScreenshotHide = (hide: boolean) => {
+    setScreenshotHide(hide)
+    localStorage.setItem(SCREENSHOT_HIDE_KEY, hide ? '1' : '0')
+  }
+
+  const takeScreenshot = async () => {
+    if (!captureScreenshot || screenshotBusy) return
+    setScreenshotMenuOpen(false)
+    setScreenshotBusy(true)
+    setScreenshotDenied(false)
+    setUploadError('')
+    try {
+      const res = await captureScreenshot({
+        hideWindow: screenshotHide,
+        labels: { hint: t('screenshot_hint'), confirm: t('screenshot_confirm'), cancel: t('screenshot_cancel') },
+      })
+      if (res.ok && res.dataUrl) {
+        await uploadFiles([dataUrlToFile(res.dataUrl, `screenshot-${Date.now()}.png`)])
+      } else if (res.error === 'permission') {
+        setScreenshotDenied(true)
+        setUploadError(t('screenshot_permission'))
+      } else if (res.error && res.error !== 'busy') {
+        setUploadError(`${t('screenshot_failed')}: ${res.error}`)
+      }
+    } catch (err) {
+      setUploadError(`${t('screenshot_failed')}: ${(err as Error).message}`)
+    } finally {
+      setScreenshotBusy(false)
+      textareaRef.current?.focus()
+    }
+  }
+
+  useEffect(() => {
+    if (!screenshotMenuOpen) return
+    const onDown = (e: MouseEvent) => {
+      if (!screenshotMenuRef.current?.contains(e.target as Node)) setScreenshotMenuOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [screenshotMenuOpen])
+
   const removeAttachment = (index: number) => {
     setAttachments((prev) => prev.filter((_, i) => i !== index))
   }
@@ -771,8 +835,19 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
         {uploadError && (
           <div className="mb-2 flex items-start gap-2 rounded-lg border border-danger-border bg-danger-soft px-3 py-2 text-xs text-danger">
             <span className="flex-1 break-all">{uploadError}</span>
+            {screenshotDenied && (
+              <button
+                onClick={() => window.electronAPI?.openScreenCaptureSettings?.()}
+                className="flex-shrink-0 cursor-pointer underline hover:opacity-70"
+              >
+                {t('screenshot_open_settings')}
+              </button>
+            )}
             <button
-              onClick={() => setUploadError('')}
+              onClick={() => {
+                setUploadError('')
+                setScreenshotDenied(false)
+              }}
               className="flex-shrink-0 cursor-pointer hover:opacity-70"
               title={t('ws_close')}
             >
@@ -1010,6 +1085,39 @@ const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(function ChatInput
               {uploading ? <Loader2 size={16} className="animate-spin" /> : <Paperclip size={16} />}
             </button>
           </Tooltip>
+          {captureScreenshot && (
+            <div ref={screenshotMenuRef} className="relative shrink-0 flex items-center">
+              <Tooltip label={t('screenshot')}>
+                <button
+                  onClick={takeScreenshot}
+                  disabled={screenshotBusy || uploading}
+                  className="w-8 h-8 flex items-center justify-center rounded-btn text-content-secondary hover:text-accent hover:bg-accent-soft cursor-pointer transition-colors disabled:opacity-50"
+                >
+                  <Scissors size={16} />
+                </button>
+              </Tooltip>
+              <Tooltip label={t('screenshot_options')}>
+                <button
+                  onClick={() => setScreenshotMenuOpen((open) => !open)}
+                  aria-label={t('screenshot_options')}
+                  aria-expanded={screenshotMenuOpen}
+                  className="w-4 h-8 -ml-1 flex items-center justify-center rounded-btn text-content-tertiary hover:text-accent cursor-pointer transition-colors"
+                >
+                  <ChevronDown size={12} />
+                </button>
+              </Tooltip>
+              {screenshotMenuOpen && (
+                <label className="absolute bottom-full left-0 mb-1.5 z-30 flex items-center gap-2 whitespace-nowrap rounded-xl border border-default bg-elevated shadow-xl px-3 py-2 text-xs text-content cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={screenshotHide}
+                    onChange={(e) => toggleScreenshotHide(e.target.checked)}
+                  />
+                  {t('screenshot_hide_window')}
+                </label>
+              )}
+            </div>
+          )}
 
           <div className="mx-1 h-4 w-px bg-default shrink-0" />
 
