@@ -710,7 +710,7 @@ function startSSE(requestId, loadingEl, timestamp, replayItems, resume) {
                     kind: kind,
                     rel_path: item.rel_path || name,
                     raw_url: item.content,
-                    previewable: item.previewable != null ? item.previewable : WS_PREVIEWABLE.has(kind),
+                    previewable: item.previewable != null ? item.previewable : wsIsPreviewable({ kind: kind, file_name: name }),
                 }));
                 scrollChatToBottom();
 

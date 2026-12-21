@@ -138,7 +138,7 @@ class WorkspaceResolveHandler:
                     "abs_path": abs_path,
                     "is_dir": is_dir,
                     "kind": kind,
-                    "previewable": (not is_dir) and is_previewable(kind),
+                    "previewable": (not is_dir) and is_previewable(kind, abs_path),
                     "size": 0 if is_dir else os.path.getsize(abs_path),
                     "mtime": os.path.getmtime(abs_path),
                 }

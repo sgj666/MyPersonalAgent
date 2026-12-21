@@ -71,7 +71,7 @@ def _payload(row: dict, profile, default_id: str) -> dict:
         "rel_path": _display_path(path, getattr(profile, "workspace", "") or ""),
         "file_name": os.path.basename(path),
         "kind": kind,
-        "previewable": exists and is_previewable(kind),
+        "previewable": exists and is_previewable(kind, path),
         "size": size,
         "source": row["source"],
         "created_at": row["created_at"],

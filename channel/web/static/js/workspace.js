@@ -76,13 +76,31 @@ const WS_PREVIEWABLE = new Set(
     ['html', 'markdown', 'image', 'video', 'audio', 'pdf', 'csv', 'code', 'text']
 );
 
+// Office formats the server converts to HTML. The legacy binary formats and
+// spreadsheets stay on the download fallback.
+const WS_OFFICE_PREVIEW_EXTS = new Set(['docx', 'pptx']);
+const WS_OFFICE_LEGACY_EXTS = new Set(['doc', 'ppt']);
+
 // Kinds the panel offers an editor for. Mirrors EDITABLE_KINDS in
 // agent/protocol/artifact.py; the server rejects anything else on save.
 const WS_EDITABLE = new Set(['html', 'markdown', 'csv', 'code', 'text']);
 
+function wsExtOf(name) {
+    const idx = (name || '').lastIndexOf('.');
+    return idx === -1 ? '' : name.slice(idx + 1).toLowerCase();
+}
+
 function wsKindOf(name) {
-    const ext = (name || '').split('.').pop().toLowerCase();
-    return WS_EXT_KIND[ext] || 'file';
+    return WS_EXT_KIND[wsExtOf(name)] || 'file';
+}
+
+/** Whether the preview panel can render this file inline (server or client). */
+function wsIsPreviewable(meta) {
+    if (!meta || meta.previewable === false) return false;
+    const name = meta.file_name || meta.name || meta.path || meta.abs_path || '';
+    const kind = meta.kind || wsKindOf(name);
+    if (WS_PREVIEWABLE.has(kind)) return true;
+    return kind === 'office' && WS_OFFICE_PREVIEW_EXTS.has(wsExtOf(name));
 }
 
 function wsIconClass(kind) {
@@ -346,6 +364,18 @@ async function wsRenderPreview(meta, target) {
         return;
     }
 
+    if (kind === 'office' && WS_OFFICE_PREVIEW_EXTS.has(wsExtOf(name))) {
+        // The preview server turns docx/pptx into a self-contained HTML page.
+        // Same opaque-origin sandbox as any other previewed page.
+        body.innerHTML = '';
+        const frame = document.createElement('iframe');
+        frame.className = 'ws-preview-office';
+        frame.setAttribute('sandbox', 'allow-scripts allow-popups allow-forms allow-modals');
+        frame.src = previewUrl;
+        body.appendChild(frame);
+        return;
+    }
+
     if (kind === 'markdown' || kind === 'code' || kind === 'text' || kind === 'csv') {
         body.innerHTML = `<div class="workspace-empty"><i class="fas fa-spinner fa-spin"></i></div>`;
         try {
@@ -375,10 +405,13 @@ async function wsRenderPreview(meta, target) {
     }
 
     // Unsupported type: offer a download instead of a broken viewer.
+    const unsupportedMsg = kind === 'office' && WS_OFFICE_LEGACY_EXTS.has(wsExtOf(name))
+        ? t('ws_legacy_office_preview')
+        : t('ws_no_inline_preview');
     body.innerHTML = `<div class="workspace-empty">
         <i class="${wsIconClass(kind)}"></i>
         <span class="ws-empty-name">${escapeHtml(name)}</span>
-        <span>${escapeHtml(t('ws_no_inline_preview'))}</span>
+        <span>${escapeHtml(unsupportedMsg)}</span>
         <a href="${escapeHtml(wsDownloadUrl(rawUrl))}" download="${escapeHtml(name)}" class="ws-empty-action">
             <i class="fas fa-download"></i><span>${escapeHtml(t('ws_download'))}</span>
         </a>
@@ -664,10 +697,10 @@ function renderFileCard(meta) {
         size: meta.size || 0,
         raw_url: meta.raw_url || '',
         preview_url: meta.preview_url || '',
-        previewable: meta.previewable !== false && WS_PREVIEWABLE.has(kind),
+        previewable: wsIsPreviewable(meta),
         artifact: true,
     }));
-    const canPreview = meta.previewable !== false && WS_PREVIEWABLE.has(kind);
+    const canPreview = wsIsPreviewable(meta);
     const btn = (action, tipKey, icon) =>
         `<div class="file-card-btn" data-action="${action}" data-tip-key="${tipKey}" data-tip-float
               data-tooltip="${escapeHtml(t(tipKey))}"><i class="fas ${icon}"></i></div>`;

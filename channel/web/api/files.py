@@ -460,6 +460,23 @@ class PreviewHandler:
             if not _is_path_allowed(full_path) or not os.path.isfile(full_path):
                 raise web.notfound()
 
+            ext = os.path.splitext(full_path)[1].lower()
+            if ext in (".docx", ".pptx", ".doc", ".ppt"):
+                # Word/PowerPoint are converted to a self-contained HTML page so
+                # both the web console and the desktop iframe show the same
+                # thing, without the renderer needing an office parser.
+                from channel.web.api.office_preview import render_office_preview
+
+                body = render_office_preview(full_path)
+                web.header('Content-Type', 'text/html; charset=utf-8')
+                web.header('Cache-Control', 'no-cache')
+                web.header('X-Content-Type-Options', 'nosniff')
+                web.header(
+                    'Content-Security-Policy',
+                    "sandbox allow-scripts allow-popups allow-forms allow-modals",
+                )
+                return _inject_preview_chrome(body)
+
             content_type = mimetypes.guess_type(full_path)[0] or "application/octet-stream"
             web.header('Content-Type', content_type)
             web.header('Cache-Control', 'no-cache')

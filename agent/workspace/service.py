@@ -168,7 +168,7 @@ class WorkspaceService:
             "abs_path": entry.path,
             "is_dir": is_dir,
             "kind": kind,
-            "previewable": (not is_dir) and is_previewable(kind),
+            "previewable": (not is_dir) and is_previewable(kind, entry.path),
             "size": 0 if is_dir else stat.st_size,
             "mtime": stat.st_mtime,
         }
@@ -241,7 +241,7 @@ class WorkspaceService:
             "abs_path": full,
             "is_dir": is_dir,
             "kind": kind,
-            "previewable": (not is_dir) and is_previewable(kind),
+            "previewable": (not is_dir) and is_previewable(kind, full),
             "size": 0 if is_dir else stat.st_size,
             "mtime": stat.st_mtime,
             "_score": score,
@@ -537,7 +537,7 @@ class WorkspaceService:
             "abs_path": full,
             "is_dir": is_dir,
             "kind": kind,
-            "previewable": (not is_dir) and is_previewable(kind),
+            "previewable": (not is_dir) and is_previewable(kind, full),
             "size": 0 if is_dir else stat.st_size,
             "mtime": stat.st_mtime,
         }
