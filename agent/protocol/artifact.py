@@ -55,6 +55,10 @@ PREVIEWABLE_KINDS = {
     "html", "markdown", "image", "video", "audio", "pdf", "csv", "code", "text",
 }
 
+# Office formats the preview server turns into HTML. Legacy .doc/.ppt and
+# spreadsheets are still download-only, so the extension decides, not "office".
+OFFICE_PREVIEW_EXTS = {".docx", ".pptx"}
+
 # Kinds whose bytes are plain text, so the preview panel can offer an editor.
 # Deliberately a subset of PREVIEWABLE_KINDS: an image or a PDF previews fine
 # but would be destroyed by a round-trip through a text area.
@@ -78,8 +82,12 @@ def classify_kind(path: str) -> str:
     return _KIND_BY_EXT.get(ext, "file")
 
 
-def is_previewable(kind: str) -> bool:
-    return kind in PREVIEWABLE_KINDS
+def is_previewable(kind: str, path: Optional[str] = None) -> bool:
+    if kind in PREVIEWABLE_KINDS:
+        return True
+    if kind == "office" and path:
+        return os.path.splitext(str(path))[1].lower() in OFFICE_PREVIEW_EXTS
+    return False
 
 
 def is_editable(kind: str) -> bool:
@@ -191,7 +199,7 @@ def _describe(abs_path: str, root: str) -> Optional[Dict]:
         "dir": os.path.dirname(abs_path),
         "file_name": os.path.basename(abs_path),
         "kind": kind,
-        "previewable": is_previewable(kind),
+        "previewable": is_previewable(kind, abs_path),
         "size": size,
     }
 

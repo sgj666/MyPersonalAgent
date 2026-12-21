@@ -7,7 +7,7 @@ import Tooltip from './Tooltip'
 import { useWorkspaceStore } from '../store/workspaceStore'
 import { useSessionStore } from '../store/sessionStore'
 import { focusProduced } from '../store/artifactStore'
-import { iconFor, colorFor, formatSize, kindOf, PREVIEWABLE_KINDS } from '../lib/fileKind'
+import { iconFor, colorFor, formatSize, kindOf, isPreviewableKind } from '../lib/fileKind'
 import { useArtifactDownload } from '../lib/useArtifactDownload'
 import type { Artifact, ArtifactOrigin } from '../types'
 
@@ -29,7 +29,7 @@ const FileCard: React.FC<FileCardProps> = ({ meta, turnSeq = null }) => {
   const download = useArtifactDownload()
   const kind = meta.kind || kindOf(meta.file_name)
   const Icon = iconFor(kind)
-  const canPreview = meta.previewable ?? PREVIEWABLE_KINDS.has(kind)
+  const canPreview = meta.previewable !== false && isPreviewableKind(kind, meta.file_name)
   // Only show the path when it says more than the file name already does.
   const sub = [meta.rel_path === meta.file_name ? '' : meta.rel_path, formatSize(meta.size)]
     .filter(Boolean)

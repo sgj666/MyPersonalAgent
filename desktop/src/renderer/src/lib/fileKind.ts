@@ -37,6 +37,17 @@ export const PREVIEWABLE_KINDS: ReadonlySet<FileKind> = new Set<FileKind>([
   'html', 'markdown', 'image', 'video', 'audio', 'pdf', 'csv', 'code', 'text',
 ])
 
+// Office formats the preview server turns into HTML. Legacy .doc/.ppt and
+// spreadsheets stay on the download fallback, so the extension decides.
+export const OFFICE_PREVIEW_EXTS: ReadonlySet<string> = new Set(['docx', 'pptx'])
+
+export function isPreviewableKind(kind: FileKind, name = ''): boolean {
+  if (PREVIEWABLE_KINDS.has(kind)) return true
+  if (kind !== 'office') return false
+  const ext = (name || '').split('.').pop()?.toLowerCase() || ''
+  return OFFICE_PREVIEW_EXTS.has(ext)
+}
+
 // Kinds the panel offers an editor for. Mirrors EDITABLE_KINDS in
 // agent/protocol/artifact.py; the backend rejects anything else on save, and
 // also refuses a file that is too large or not valid UTF-8.

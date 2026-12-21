@@ -4,7 +4,7 @@ import hljs from 'highlight.js'
 import { t } from '../i18n'
 import apiClient from '../api/client'
 import Markdown from './Markdown'
-import { iconFor, colorFor } from '../lib/fileKind'
+import { iconFor, colorFor, OFFICE_PREVIEW_EXTS } from '../lib/fileKind'
 import { useArtifactDownload } from '../lib/useArtifactDownload'
 import type { WorkspaceEntry } from '../types'
 
@@ -106,6 +106,21 @@ const FilePreview: React.FC<FilePreviewProps> = ({ file, error }) => {
 
   const src = file.preview_url ? apiClient.getPreviewUrl(file.preview_url) : ''
   const rawSrc = apiClient.getFileUrl(file.raw_url || file.preview_url || '')
+  const ext = (file.name || '').split('.').pop()?.toLowerCase() || ''
+
+  if (file.kind === 'office' && OFFICE_PREVIEW_EXTS.has(ext)) {
+    // The backend converts docx/pptx into a self-contained HTML page, so the
+    // same signed preview URL works in the web console and this client.
+    return (
+      <iframe
+        key={src}
+        src={src}
+        title={file.name}
+        className="w-full h-full border-0 bg-white"
+        sandbox="allow-scripts allow-popups allow-forms allow-modals"
+      />
+    )
+  }
 
   switch (file.kind) {
     case 'html':
@@ -157,7 +172,11 @@ const FilePreview: React.FC<FilePreviewProps> = ({ file, error }) => {
         <Centered>
           <Icon size={26} className={colorFor(file.kind)} />
           <span className="text-content">{file.name}</span>
-          <span>{t('ws_no_inline_preview')}</span>
+          <span>
+            {file.kind === 'office' && (ext === 'doc' || ext === 'ppt')
+              ? t('ws_legacy_office_preview')
+              : t('ws_no_inline_preview')}
+          </span>
           <button
             onClick={() =>
               void download({ rawUrl: file.raw_url || file.preview_url, absPath: file.abs_path, fileName: file.name })

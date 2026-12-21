@@ -186,7 +186,7 @@ def _describe_artifact(path: str) -> dict:
         "file_name": os.path.basename(path),
         "kind": kind,
         "exists": exists,
-        "previewable": exists and is_previewable(kind),
+        "previewable": exists and is_previewable(kind, path),
         "raw_url": f"/api/file?path={quote(path)}&v={version}" if exists else "",
         "preview_url": _build_preview_url(path) if exists else "",
     }
