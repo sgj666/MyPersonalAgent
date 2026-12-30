@@ -712,6 +712,256 @@ class TeachingDraftsHandler:
         return _ok(items=items[:limit])
 
 
+# ---------------------------------------------------------------------------
+# Weekly teaching plans (/api/teaching/plans/*)
+# ---------------------------------------------------------------------------
+
+_PLAN_FIELDS = ("week_type", "theme", "goals", "notes")
+_LESSON_FIELDS = (
+    "day", "period", "time_label", "kind", "topic", "objectives",
+    "key_points", "activities", "homework", "resources", "status", "order",
+)
+
+
+def _require_plan_keys(body: dict, *keys) -> None:
+    for key in keys:
+        value = body.get(key)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            raise ValueError(f"{key} is required")
+
+
+def _plan_for_week(store, class_id: str, week_start: str):
+    return store.get_plan_week(class_id, week_start).get("plan")
+
+
+class TeachingPlansHandler:
+    """GET / POST / PATCH / DELETE ``/api/teaching/plans`` (week documents)."""
+
+    @_endpoint
+    def GET(self):
+        params = web.input(class_id='', **{'from': ''}, weeks='', agent_id='')
+        store = _store(_request_agent_id(params))
+        weeks = None
+        raw_weeks = (getattr(params, 'weeks', '') or '').strip()
+        if raw_weeks:
+            try:
+                weeks = int(raw_weeks)
+            except ValueError:
+                raise ValueError("weeks 必须是正整数") from None
+        plans = store.list_plans(
+            class_id=(getattr(params, 'class_id', '') or '').strip() or None,
+            from_week=(getattr(params, 'from', '') or '').strip() or None,
+            weeks=weeks,
+        )
+        return _ok(plans=plans)
+
+    @_endpoint
+    def POST(self):
+        body = _body()
+        store = _store(_request_agent_id(body))
+        _require_plan_keys(body, "class_id", "week_start")
+        unknown = set(body) - set(_PLAN_FIELDS) - _ADDRESSING - {"class_id", "week_start"}
+        if unknown:
+            raise ValueError(f"unknown field(s): {', '.join(sorted(unknown))}")
+        fields = {key: body[key] for key in _PLAN_FIELDS if key in body}
+        plan = store.upsert_plan(body["class_id"], body["week_start"], **fields)
+        return _ok(plan=plan)
+
+    @_endpoint
+    def PATCH(self):
+        body = _body()
+        store = _store(_request_agent_id(body))
+        unknown = set(body) - set(_PLAN_FIELDS) - _ADDRESSING - {"class_id", "week_start"}
+        if unknown:
+            raise ValueError(f"unknown field(s): {', '.join(sorted(unknown))}")
+        fields = {key: body[key] for key in _PLAN_FIELDS if key in body}
+        if body.get("id"):
+            plan = store.update_plan(body["id"], **fields)
+        else:
+            _require_plan_keys(body, "class_id", "week_start")
+            plan = store.upsert_plan(body["class_id"], body["week_start"], **fields)
+        return _ok(plan=plan)
+
+    @_endpoint
+    def DELETE(self):
+        body = _body()
+        store = _store(_request_agent_id(body))
+        plan_id = body.get("id")
+        if not plan_id:
+            _require_plan_keys(body, "class_id", "week_start")
+            plan = _plan_for_week(store, body["class_id"], body["week_start"])
+            if plan is None:
+                raise KeyError(body["week_start"])
+            plan_id = plan["id"]
+        store.delete_plan(plan_id)
+        return _ok(deleted=True, id=plan_id)
+
+
+class TeachingPlanWeekHandler:
+    """GET ``/api/teaching/plans/week?class_id=&week_start=``.
+
+    Returns the week plan (or null), the Monday–Sunday bounds, the class's
+    timetable slots for that week (the suggestion used by "从课表生成") and its
+    progress topics (the picker used by the review-week dialog).
+    """
+
+    @_endpoint
+    def GET(self):
+        params = web.input(class_id='', week_start='', agent_id='')
+        store = _store(_request_agent_id(params))
+        class_id = (getattr(params, 'class_id', '') or '').strip()
+        if not class_id:
+            raise ValueError("class_id 不能为空")
+        if not (getattr(params, 'week_start', '') or '').strip():
+            raise ValueError("week_start 不能为空")
+        week = store.get_plan_week(class_id, params.week_start)
+        progress = store.list_progress(class_id=class_id)
+        return _ok(**week, progress=progress)
+
+
+class TeachingPlanLessonsHandler:
+    """POST / PATCH / DELETE ``/api/teaching/plans/lessons``."""
+
+    @_endpoint
+    def POST(self):
+        body = _body()
+        store = _store(_request_agent_id(body))
+        unknown = set(body) - set(_LESSON_FIELDS) - _ADDRESSING - {
+            "class_id", "week_start", "plan_id"}
+        if unknown:
+            raise ValueError(f"unknown field(s): {', '.join(sorted(unknown))}")
+        lesson_fields = {key: body[key] for key in _LESSON_FIELDS if key in body}
+        if not body.get("plan_id"):
+            _require_plan_keys(body, "class_id", "week_start")
+        lesson = store.add_lesson(
+            lesson_fields,
+            plan_id=body.get("plan_id"),
+            class_id=body.get("class_id"),
+            week_start=body.get("week_start"),
+        )
+        return _ok(lesson=lesson)
+
+    @_endpoint
+    def PATCH(self):
+        body = _body()
+        store = _store(_request_agent_id(body))
+        unknown = set(body) - set(_LESSON_FIELDS) - _ADDRESSING - {
+            "class_id", "week_start", "plan_id"}
+        if unknown:
+            raise ValueError(f"unknown field(s): {', '.join(sorted(unknown))}")
+        lesson_fields = {key: body[key] for key in _LESSON_FIELDS if key in body}
+        lesson = store.update_lesson(_id(body), **lesson_fields)
+        return _ok(lesson=lesson)
+
+    @_endpoint
+    def DELETE(self):
+        params = web.input(id='', agent_id='')
+        body = _body()
+        lesson_id = body.get("id") or getattr(params, 'id', '')
+        if not lesson_id:
+            raise ValueError("id 不能为空")
+        store = _store(_request_agent_id(body if body else params))
+        store.delete_lesson(lesson_id)
+        return _ok(deleted=True, id=lesson_id)
+
+
+class TeachingPlanLessonMoveHandler:
+    """POST ``/api/teaching/plans/lessons/move`` -- day/period/time label."""
+
+    @_endpoint
+    def POST(self):
+        body = _body()
+        store = _store(_request_agent_id(body))
+        unknown = set(body) - {"id", "day", "period", "time_label"} - _ADDRESSING
+        if unknown:
+            raise ValueError(f"unknown field(s): {', '.join(sorted(unknown))}")
+        lesson_id = _id(body)
+        if "day" not in body:
+            raise ValueError("day 不能为空")
+        lesson = store.move_lesson(
+            lesson_id, body.get("day"), body.get("period"),
+            body.get("time_label") if "time_label" in body else None,
+        )
+        return _ok(lesson=lesson)
+
+
+class TeachingPlanCopyWeekHandler:
+    """POST ``/api/teaching/plans/copy-week`` -- copy one week onto another."""
+
+    @_endpoint
+    def POST(self):
+        body = _body()
+        store = _store(_request_agent_id(body))
+        _require_plan_keys(body, "class_id", "from_week", "to_week")
+        unknown = set(body) - {
+            "class_id", "from_week", "to_week", "overwrite", "overwrite_existing",
+        } - _ADDRESSING
+        if unknown:
+            raise ValueError(f"unknown field(s): {', '.join(sorted(unknown))}")
+        overwrite = body.get("overwrite",
+                             body.get("overwrite_existing", False))
+        result = store.copy_week(body["class_id"], body["from_week"],
+                                 body["to_week"], overwrite=overwrite)
+        return _ok(**result)
+
+
+class TeachingPlanFromTimetableHandler:
+    """POST ``/api/teaching/plans/from-timetable`` -- fill this week's slots."""
+
+    @_endpoint
+    def POST(self):
+        body = _body()
+        store = _store(_request_agent_id(body))
+        _require_plan_keys(body, "class_id", "week_start")
+        unknown = set(body) - {"class_id", "week_start"} - _ADDRESSING
+        if unknown:
+            raise ValueError(f"unknown field(s): {', '.join(sorted(unknown))}")
+        return _ok(**store.from_timetable(body["class_id"], body["week_start"]))
+
+
+class TeachingPlanReviewWeekHandler:
+    """POST ``/api/teaching/plans/review-week`` -- deterministic review plan."""
+
+    @_endpoint
+    def POST(self):
+        body = _body()
+        store = _store(_request_agent_id(body))
+        _require_plan_keys(body, "class_id", "week_start")
+        unknown = set(body) - {
+            "class_id", "week_start", "topics", "units", "count", "duration",
+            "intensity", "kind", "keep_existing",
+        } - _ADDRESSING
+        if unknown:
+            raise ValueError(f"unknown field(s): {', '.join(sorted(unknown))}")
+        topics = body.get("topics")
+        if topics is None:
+            topics = body.get("units")
+        result = store.review_week(
+            body["class_id"], body["week_start"], topics,
+            count=body.get("count", 4),
+            duration=body.get("duration", 40),
+            intensity=body.get("intensity", "standard"),
+            kind=body.get("kind", "review"),
+            keep_existing=body.get("keep_existing", False),
+        )
+        return _ok(**result)
+
+
+class TeachingPlanCarryOverHandler:
+    """POST ``/api/teaching/plans/carry-over`` -- move unfinished lessons on."""
+
+    @_endpoint
+    def POST(self):
+        body = _body()
+        store = _store(_request_agent_id(body))
+        _require_plan_keys(body, "class_id", "from_week", "to_week")
+        unknown = set(body) - {"class_id", "from_week", "to_week"} - _ADDRESSING
+        if unknown:
+            raise ValueError(f"unknown field(s): {', '.join(sorted(unknown))}")
+        return _ok(**store.carry_over(
+            body["class_id"], body["from_week"], body["to_week"]))
+
+
 #: Splice into ``URLS``; the coordinator owns that wiring.
 TEACHING_URLS = (
     ('/api/teaching/render', 'TeachingRenderHandler'),
@@ -723,6 +973,14 @@ TEACHING_URLS = (
     ('/api/teaching/timetable', 'TeachingTimetableHandler'),
     ('/api/teaching/timetable/insert', 'TeachingTimetableInsertHandler'),
     ('/api/teaching/progress', 'TeachingProgressHandler'),
+    ('/api/teaching/plans', 'TeachingPlansHandler'),
+    ('/api/teaching/plans/week', 'TeachingPlanWeekHandler'),
+    ('/api/teaching/plans/lessons/move', 'TeachingPlanLessonMoveHandler'),
+    ('/api/teaching/plans/lessons', 'TeachingPlanLessonsHandler'),
+    ('/api/teaching/plans/copy-week', 'TeachingPlanCopyWeekHandler'),
+    ('/api/teaching/plans/from-timetable', 'TeachingPlanFromTimetableHandler'),
+    ('/api/teaching/plans/review-week', 'TeachingPlanReviewWeekHandler'),
+    ('/api/teaching/plans/carry-over', 'TeachingPlanCarryOverHandler'),
     ('/api/teaching/homework', 'TeachingHomeworkHandler'),
     ('/api/teaching/homework/([^/]+)/records', 'TeachingHomeworkRecordsHandler'),
     ('/api/teaching/exams', 'TeachingExamsHandler'),
@@ -748,6 +1006,14 @@ __all__ = [
     "TeachingGreetingHandler",
     "TeachingHomeworkHandler",
     "TeachingHomeworkRecordsHandler",
+    "TeachingPlanCarryOverHandler",
+    "TeachingPlanCopyWeekHandler",
+    "TeachingPlanFromTimetableHandler",
+    "TeachingPlanLessonMoveHandler",
+    "TeachingPlanLessonsHandler",
+    "TeachingPlansHandler",
+    "TeachingPlanReviewWeekHandler",
+    "TeachingPlanWeekHandler",
     "TeachingProfileHandler",
     "TeachingProgressHandler",
     "TeachingReportHandler",

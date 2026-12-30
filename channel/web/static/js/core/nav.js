@@ -210,7 +210,7 @@ function navigateTo(viewId, tab) {
     else if (viewId === 'classroom') loadClassroomView(tab);
     else if (viewId === 'classes') loadClassesView();
     else if (viewId === 'timetable') loadTimetableView();
-    else if (viewId === 'progress') loadProgressView();
+    else if (viewId === 'progress') loadPlansView();
     else if (viewId === 'homework') loadHomeworkView();
     else if (viewId === 'scores') loadScoresView();
     else if (viewId === 'video') loadVideoView();

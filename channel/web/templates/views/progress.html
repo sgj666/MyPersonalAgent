@@ -1,5 +1,5 @@
                 <!-- ====================================================== -->
-                <!-- VIEW: Teaching progress                                  -->
+                <!-- VIEW: Teaching plans (weekly plan + legacy progress)   -->
                 <!-- ====================================================== -->
                 <div id="view-progress" class="view tw-view">
                     <div class="tw-scroll">
@@ -7,53 +7,434 @@
 
                             <header class="tw-page-head">
                                 <div>
-                                    <h1 data-i18n="tw_pr_title">教学进度</h1>
-                                    <p data-i18n="tw_pr_desc">按班级维护课题清单，「讲完了」推进一节，与计划课时对照看快慢。</p>
+                                    <h1 data-i18n="tw_pl_title">教学计划</h1>
+                                    <p data-i18n="tw_pl_desc">按周提前排课，复习周具体到每一节课；课题库保留在「教学进度」。</p>
                                 </div>
                                 <div class="tw-head-controls">
-                                    <button type="button" id="progress-add" class="tw-btn tw-btn-primary" disabled
-                                            onclick="twPrOpenTopicDialog()">
-                                        <i class="fas fa-plus" aria-hidden="true"></i><span data-i18n="tw_pr_add">添加课题</span>
-                                    </button>
-                                    <button type="button" id="progress-import" class="tw-btn" disabled
-                                            onclick="twPrOpenImportDialog()">
-                                        <i class="fas fa-paste" aria-hidden="true"></i><span data-i18n="tw_pr_import">从教学计划粘贴</span>
-                                    </button>
+                                    <div class="tw-pl-tabs" role="tablist" aria-label="教学计划视图">
+                                        <button type="button" id="pl-tab-plan" class="tw-btn tw-btn-primary" role="tab"
+                                                aria-selected="true" onclick="twPlShowTab('plan')">
+                                            <i class="fas fa-calendar-week" aria-hidden="true"></i>
+                                            <span data-i18n="tw_pl_tab_plan">周计划</span>
+                                        </button>
+                                        <button type="button" id="pl-tab-progress" class="tw-btn" role="tab"
+                                                aria-selected="false" onclick="twPlShowTab('progress')">
+                                            <i class="fas fa-list-check" aria-hidden="true"></i>
+                                            <span data-i18n="tw_pl_tab_progress">教学进度（课题库）</span>
+                                        </button>
+                                    </div>
                                 </div>
                             </header>
 
-                            <p id="progress-status" class="tw-status" role="status"></p>
+                            <p id="plan-status" class="tw-status" role="status"></p>
 
-                            <div class="tw-acad-split">
-                                <aside class="tw-card tw-acad-side" aria-labelledby="progress-classes-h">
-                                    <div class="tw-card-head">
-                                        <h2 id="progress-classes-h" data-i18n="tw_cls_classes">班级</h2>
-                                    </div>
-                                    <div id="progress-classes" class="tw-acad-list">
-                                        <div class="tw-loading" data-i18n="tw_loading">加载中…</div>
-                                    </div>
-                                </aside>
+                            <!-- ---------- weekly plan pane ---------- -->
+                            <div id="pl-pane-plan">
+                                <div class="tw-acad-split">
+                                    <aside class="tw-card tw-acad-side" aria-labelledby="plan-classes-h">
+                                        <div class="tw-card-head">
+                                            <h2 id="plan-classes-h" data-i18n="tw_cls_classes">班级</h2>
+                                        </div>
+                                        <div id="plan-classes" class="tw-acad-list">
+                                            <div class="tw-loading" data-i18n="tw_loading">加载中…</div>
+                                        </div>
+                                    </aside>
 
-                                <section class="tw-card tw-acad-main" aria-labelledby="progress-topics-h">
-                                    <div class="tw-card-head tw-acad-head">
-                                        <div>
-                                            <h2 id="progress-topics-h" data-i18n="tw_pr_topics">课题清单</h2>
-                                            <p id="progress-meta" class="tw-hint"></p>
+                                    <section class="tw-card tw-acad-main tw-pl-main" aria-labelledby="plan-week-h">
+                                        <div class="tw-pl-topbar">
+                                            <div class="tw-pl-weeknav">
+                                                <button type="button" id="plan-prev" class="tw-icon-btn"
+                                                        onclick="twPlStepWeek(-1)"
+                                                        data-i18n-aria-label="tw_pl_prev_week" aria-label="上一周"
+                                                        data-i18n-title="tw_pl_prev_week" title="上一周">
+                                                    <i class="fas fa-chevron-left" aria-hidden="true"></i>
+                                                </button>
+                                                <button type="button" class="tw-btn tw-btn-sm" onclick="twPlThisWeek()"
+                                                        data-i18n="tw_pl_this_week">本周</button>
+                                                <button type="button" id="plan-next" class="tw-icon-btn"
+                                                        onclick="twPlStepWeek(1)"
+                                                        data-i18n-aria-label="tw_pl_next_week" aria-label="下一周"
+                                                        data-i18n-title="tw_pl_next_week" title="下一周">
+                                                    <i class="fas fa-chevron-right" aria-hidden="true"></i>
+                                                </button>
+                                                <div class="tw-pl-weekrange">
+                                                    <b id="plan-week-range">—</b>
+                                                    <button type="button" id="plan-week-no" class="tw-pl-weekno"
+                                                            onclick="twPlOpenTermDialog()"
+                                                            data-i18n-title="tw_pl_set_term" title="设置学期起始日">
+                                                        —
+                                                    </button>
+                                                </div>
+                                            </div>
+                                            <div class="tw-pl-viewtoggle" role="group" aria-label="视图">
+                                                <button type="button" id="plan-view-week" class="tw-pl-vt is-active"
+                                                        aria-pressed="true" onclick="twPlSetMode('week')"
+                                                        data-i18n="tw_pl_view_week">一周</button>
+                                                <button type="button" id="plan-view-overview" class="tw-pl-vt"
+                                                        aria-pressed="false" onclick="twPlSetMode('overview')"
+                                                        data-i18n="tw_pl_view_overview">多周总览</button>
+                                            </div>
                                         </div>
-                                        <div id="progress-pace" class="tw-pr-pace"></div>
-                                    </div>
-                                    <div id="progress-body">
-                                        <div class="tw-empty">
-                                            <i class="fas fa-list-check" aria-hidden="true"></i>
-                                            <p data-i18n="tw_pr_pick">选择左侧班级查看进度。</p>
+
+                                        <div id="plan-week-head" class="tw-pl-weekhead">
+                                            <div id="plan-week-types" class="tw-pl-chips" role="group"
+                                                 aria-label="周类型"></div>
+                                            <div class="tw-pl-headfields">
+                                                <label class="tw-field tw-pl-theme-field">
+                                                    <span data-i18n="tw_pl_theme">本周主题</span>
+                                                    <input id="plan-theme" class="tw-input" type="text" maxlength="120"
+                                                           data-i18n-placeholder="tw_pl_theme_ph"
+                                                           placeholder="例如：Unit 8 复习周">
+                                                </label>
+                                                <label class="tw-field">
+                                                    <span data-i18n="tw_pl_goals">本周目标 / 重点</span>
+                                                    <textarea id="plan-goals" class="tw-textarea" rows="2" maxlength="1000"
+                                                              data-i18n-placeholder="tw_pl_goals_ph"
+                                                              placeholder="本周要达成的目标、重点提醒"></textarea>
+                                                </label>
+                                                <label class="tw-field">
+                                                    <span data-i18n="tw_pl_notes">备注</span>
+                                                    <textarea id="plan-notes" class="tw-textarea" rows="2" maxlength="1000"
+                                                              data-i18n-placeholder="tw_pl_notes_ph"
+                                                              placeholder="学案、教具、临时调整等"></textarea>
+                                                </label>
+                                                <div class="tw-pl-headactions">
+                                                    <button type="button" id="plan-save-head" class="tw-btn tw-btn-sm tw-btn-primary"
+                                                            onclick="twPlSaveHeader()">
+                                                        <i class="fas fa-floppy-disk" aria-hidden="true"></i>
+                                                        <span data-i18n="tw_save">保存</span>
+                                                    </button>
+                                                </div>
+                                            </div>
                                         </div>
-                                    </div>
-                                </section>
+
+                                        <div id="plan-week-toolbar" class="tw-pl-toolbar">
+                                            <button type="button" id="plan-add-lesson" class="tw-btn tw-btn-sm tw-btn-primary"
+                                                    onclick="twPlOpenLessonDialog()">
+                                                <i class="fas fa-plus" aria-hidden="true"></i>
+                                                <span data-i18n="tw_pl_add_lesson">添加一节课</span>
+                                            </button>
+                                            <button type="button" id="plan-from-tt" class="tw-btn tw-btn-sm" onclick="twPlFromTimetable()">
+                                                <i class="fas fa-table-cells" aria-hidden="true"></i>
+                                                <span data-i18n="tw_pl_from_tt">从课表生成</span>
+                                            </button>
+                                            <button type="button" id="plan-copy-prev" class="tw-btn tw-btn-sm" onclick="twPlCopyPrev()">
+                                                <i class="fas fa-copy" aria-hidden="true"></i>
+                                                <span data-i18n="tw_pl_copy_prev">复制上周</span>
+                                            </button>
+                                            <button type="button" id="plan-review-btn" class="tw-btn tw-btn-sm" onclick="twPlOpenReviewDialog()">
+                                                <i class="fas fa-arrows-rotate" aria-hidden="true"></i>
+                                                <span data-i18n="tw_pl_review">复习周安排</span>
+                                            </button>
+                                            <button type="button" id="plan-from-progress" class="tw-btn tw-btn-sm" onclick="twPlOpenProgressDialog()">
+                                                <i class="fas fa-list-check" aria-hidden="true"></i>
+                                                <span data-i18n="tw_pl_from_progress">从进度添加</span>
+                                            </button>
+                                            <button type="button" id="plan-carry-next" class="tw-btn tw-btn-sm" onclick="twPlCarryNext()">
+                                                <i class="fas fa-arrow-right-long" aria-hidden="true"></i>
+                                                <span data-i18n="tw_pl_carry_next">未完成带到下周</span>
+                                            </button>
+                                            <span class="tw-pl-toolbar-gap" aria-hidden="true"></span>
+                                            <button type="button" class="tw-btn tw-btn-sm" onclick="twPlPrint()">
+                                                <i class="fas fa-print" aria-hidden="true"></i>
+                                                <span data-i18n="tw_pl_print">打印</span>
+                                            </button>
+                                            <button type="button" class="tw-btn tw-btn-sm" onclick="twPlCopyMarkdown()">
+                                                <i class="fas fa-clipboard" aria-hidden="true"></i>
+                                                <span data-i18n="tw_pl_copy_md">复制 Markdown</span>
+                                            </button>
+                                        </div>
+
+                                        <div id="plan-print-head" class="tw-pl-print-only"></div>
+
+                                        <div id="plan-week-body" class="tw-pl-weekbody" aria-labelledby="plan-week-h">
+                                            <div class="tw-empty">
+                                                <i class="fas fa-calendar-week" aria-hidden="true"></i>
+                                                <p data-i18n="tw_pl_pick">选择左侧班级查看本周计划。</p>
+                                            </div>
+                                        </div>
+
+                                        <div id="plan-overview" class="tw-pl-overview hidden">
+                                            <div class="tw-pl-ov-toolbar">
+                                                <button type="button" class="tw-btn tw-btn-sm tw-btn-primary" onclick="twPlNewNextWeek()">
+                                                    <i class="fas fa-plus" aria-hidden="true"></i>
+                                                    <span data-i18n="tw_pl_new_next">新建下一周计划</span>
+                                                </button>
+                                                <button type="button" class="tw-btn tw-btn-sm" onclick="twPlCarryNext()">
+                                                    <i class="fas fa-arrow-right-long" aria-hidden="true"></i>
+                                                    <span data-i18n="tw_pl_carry_next">未完成带到下周</span>
+                                                </button>
+                                            </div>
+                                            <div id="plan-overview-body"></div>
+                                        </div>
+                                    </section>
+                                </div>
+                            </div>
+
+                            <!-- ---------- legacy progress pane ---------- -->
+                            <div id="pl-pane-progress" class="hidden">
+                                <p id="progress-status" class="tw-status" role="status"></p>
+                                <div class="tw-acad-split">
+                                    <aside class="tw-card tw-acad-side" aria-labelledby="progress-classes-h">
+                                        <div class="tw-card-head">
+                                            <h2 id="progress-classes-h" data-i18n="tw_cls_classes">班级</h2>
+                                        </div>
+                                        <div id="progress-classes" class="tw-acad-list">
+                                            <div class="tw-loading" data-i18n="tw_loading">加载中…</div>
+                                        </div>
+                                    </aside>
+
+                                    <section class="tw-card tw-acad-main" aria-labelledby="progress-topics-h">
+                                        <div class="tw-card-head tw-acad-head">
+                                            <div>
+                                                <h2 id="progress-topics-h" data-i18n="tw_pr_topics">课题清单</h2>
+                                                <p id="progress-meta" class="tw-hint"></p>
+                                            </div>
+                                            <div class="tw-pl-progress-head">
+                                                <div id="progress-pace" class="tw-pr-pace"></div>
+                                                <div class="tw-head-controls">
+                                                    <button type="button" id="progress-add" class="tw-btn tw-btn-sm tw-btn-primary" disabled
+                                                            onclick="twPrOpenTopicDialog()">
+                                                        <i class="fas fa-plus" aria-hidden="true"></i><span data-i18n="tw_pr_add">添加课题</span>
+                                                    </button>
+                                                    <button type="button" id="progress-import" class="tw-btn tw-btn-sm" disabled
+                                                            onclick="twPrOpenImportDialog()">
+                                                        <i class="fas fa-paste" aria-hidden="true"></i><span data-i18n="tw_pr_import">从教学计划粘贴</span>
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div id="progress-body">
+                                            <div class="tw-empty">
+                                                <i class="fas fa-list-check" aria-hidden="true"></i>
+                                                <p data-i18n="tw_pr_pick">选择左侧班级查看进度。</p>
+                                            </div>
+                                        </div>
+                                    </section>
+                                </div>
                             </div>
 
                         </div>
                     </div>
 
+                    <!-- ---------- lesson edit dialog ---------- -->
+                    <div id="plan-lesson-dialog" class="tw-modal hidden">
+                        <div class="tw-modal-scrim" onclick="twPlCloseDialogs()"></div>
+                        <div class="tw-modal-card tw-modal-wide" role="dialog" aria-modal="true"
+                             aria-labelledby="plan-lesson-title">
+                            <div class="tw-modal-head">
+                                <h2 id="plan-lesson-title" data-i18n="tw_pl_lesson_add">添加一节课</h2>
+                                <button type="button" class="tw-icon-btn" onclick="twPlCloseDialogs()"
+                                        data-i18n-aria-label="tw_cancel" aria-label="取消">
+                                    <i class="fas fa-xmark" aria-hidden="true"></i>
+                                </button>
+                            </div>
+                            <form id="plan-lesson-form" onsubmit="twPlSubmitLesson(event)">
+                                <input type="hidden" id="plan-lesson-id" value="">
+                                <div class="tw-field-row tw-pl-row-3">
+                                    <label class="tw-field">
+                                        <span data-i18n="tw_pl_day">星期</span>
+                                        <select id="plan-lesson-day" class="tw-select"></select>
+                                    </label>
+                                    <label class="tw-field">
+                                        <span data-i18n="tw_pl_period">节次</span>
+                                        <input id="plan-lesson-period" class="tw-input" type="number" min="1" max="12"
+                                               data-i18n-placeholder="tw_pl_period_ph" placeholder="例如：2">
+                                    </label>
+                                    <label class="tw-field">
+                                        <span data-i18n="tw_pl_time">时间段</span>
+                                        <input id="plan-lesson-time" class="tw-input" type="text" maxlength="60"
+                                               data-i18n-placeholder="tw_pl_time_ph" placeholder="例如：08:50–09:30">
+                                    </label>
+                                </div>
+                                <div class="tw-field-row">
+                                    <label class="tw-field">
+                                        <span data-i18n="tw_pl_kind">课型</span>
+                                        <select id="plan-lesson-kind" class="tw-select"></select>
+                                    </label>
+                                    <label class="tw-field">
+                                        <span data-i18n="tw_pl_status">状态</span>
+                                        <select id="plan-lesson-status" class="tw-select"></select>
+                                    </label>
+                                </div>
+                                <label class="tw-field">
+                                    <span data-i18n="tw_pl_topic">课题 / 内容 *</span>
+                                    <input id="plan-lesson-topic" class="tw-input" type="text" maxlength="160"
+                                           data-i18n-placeholder="tw_pl_topic_ph" placeholder="例如：Unit 8 词汇复习">
+                                </label>
+                                <div class="tw-field-row">
+                                    <label class="tw-field">
+                                        <span data-i18n="tw_pl_objectives">教学目标</span>
+                                        <textarea id="plan-lesson-objectives" class="tw-textarea" rows="2" maxlength="1000"></textarea>
+                                    </label>
+                                    <label class="tw-field">
+                                        <span data-i18n="tw_pl_key_points">重难点</span>
+                                        <textarea id="plan-lesson-key" class="tw-textarea" rows="2" maxlength="1000"></textarea>
+                                    </label>
+                                </div>
+                                <label class="tw-field">
+                                    <span data-i18n="tw_pl_activities">课堂活动 / 教学环节</span>
+                                    <textarea id="plan-lesson-activities" class="tw-textarea" rows="2" maxlength="1000"
+                                              data-i18n-placeholder="tw_pl_activities_ph"
+                                              placeholder="例如：回顾梳理 → 典型例题 → 变式练习 → 当堂检测 → 讲评"></textarea>
+                                </label>
+                                <div class="tw-field-row">
+                                    <label class="tw-field">
+                                        <span data-i18n="tw_pl_homework">作业</span>
+                                        <textarea id="plan-lesson-homework" class="tw-textarea" rows="2" maxlength="1000"></textarea>
+                                    </label>
+                                    <label class="tw-field">
+                                        <span data-i18n="tw_pl_resources">资源 / 备注</span>
+                                        <textarea id="plan-lesson-resources" class="tw-textarea" rows="2" maxlength="1000"></textarea>
+                                    </label>
+                                </div>
+                                <p id="plan-lesson-dialog-status" class="tw-status" role="status"></p>
+                                <div class="tw-modal-actions">
+                                    <button type="button" class="tw-btn" onclick="twPlCloseDialogs()" data-i18n="tw_cancel">取消</button>
+                                    <button type="submit" class="tw-btn tw-btn-primary" data-i18n="tw_save">保存</button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+
+                    <!-- ---------- move lesson dialog ---------- -->
+                    <div id="plan-move-dialog" class="tw-modal hidden">
+                        <div class="tw-modal-scrim" onclick="twPlCloseDialogs()"></div>
+                        <div class="tw-modal-card" role="dialog" aria-modal="true" aria-labelledby="plan-move-title">
+                            <div class="tw-modal-head">
+                                <h2 id="plan-move-title" data-i18n="tw_pl_move_title">移动课节</h2>
+                                <button type="button" class="tw-icon-btn" onclick="twPlCloseDialogs()"
+                                        data-i18n-aria-label="tw_cancel" aria-label="取消">
+                                    <i class="fas fa-xmark" aria-hidden="true"></i>
+                                </button>
+                            </div>
+                            <form id="plan-move-form" onsubmit="twPlSubmitMove(event)">
+                                <input type="hidden" id="plan-move-id" value="">
+                                <p id="plan-move-where" class="tw-hint"></p>
+                                <div class="tw-field-row">
+                                    <label class="tw-field">
+                                        <span data-i18n="tw_pl_day">星期</span>
+                                        <select id="plan-move-day" class="tw-select"></select>
+                                    </label>
+                                    <label class="tw-field">
+                                        <span data-i18n="tw_pl_period">节次</span>
+                                        <input id="plan-move-period" class="tw-input" type="number" min="1" max="12"
+                                               data-i18n-placeholder="tw_pl_period_ph" placeholder="例如：2">
+                                    </label>
+                                </div>
+                                <label class="tw-field">
+                                    <span data-i18n="tw_pl_time">时间段</span>
+                                    <input id="plan-move-time" class="tw-input" type="text" maxlength="60">
+                                </label>
+                                <p id="plan-move-status" class="tw-status" role="status"></p>
+                                <div class="tw-modal-actions">
+                                    <button type="button" class="tw-btn" onclick="twPlCloseDialogs()" data-i18n="tw_cancel">取消</button>
+                                    <button type="submit" class="tw-btn tw-btn-primary" data-i18n="tw_save">保存</button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+
+                    <!-- ---------- review week dialog ---------- -->
+                    <div id="plan-review-dialog" class="tw-modal hidden">
+                        <div class="tw-modal-scrim" onclick="twPlCloseDialogs()"></div>
+                        <div class="tw-modal-card tw-modal-wide" role="dialog" aria-modal="true"
+                             aria-labelledby="plan-review-title">
+                            <div class="tw-modal-head">
+                                <h2 id="plan-review-title" data-i18n="tw_pl_review_title">复习周安排</h2>
+                                <button type="button" class="tw-icon-btn" onclick="twPlCloseDialogs()"
+                                        data-i18n-aria-label="tw_cancel" aria-label="取消">
+                                    <i class="fas fa-xmark" aria-hidden="true"></i>
+                                </button>
+                            </div>
+                            <form id="plan-review-form" onsubmit="twPlSubmitReview(event)">
+                                <label class="tw-field">
+                                    <span data-i18n="tw_pl_review_scope">复习范围（勾选进度课题，或在下框补充知识点/单元）</span>
+                                    <div id="plan-review-topics" class="tw-pl-pick-list"></div>
+                                </label>
+                                <label class="tw-field">
+                                    <span data-i18n="tw_pl_review_extra">其他知识点 / 单元（每行一个）</span>
+                                    <textarea id="plan-review-extra" class="tw-textarea" rows="3" maxlength="1000"
+                                              data-i18n-placeholder="tw_pl_review_extra_ph"
+                                              placeholder="例如：Unit 7 一般过去时&#10;Unit 8 单词表"></textarea>
+                                </label>
+                                <div class="tw-field-row tw-pl-row-3">
+                                    <label class="tw-field">
+                                        <span data-i18n="tw_pl_review_count">本周课时数</span>
+                                        <select id="plan-review-count" class="tw-select"></select>
+                                    </label>
+                                    <label class="tw-field">
+                                        <span data-i18n="tw_pl_review_duration">每节课时长（分钟）</span>
+                                        <input id="plan-review-duration" class="tw-input" type="number" min="10" max="180" value="40">
+                                    </label>
+                                    <label class="tw-field">
+                                        <span data-i18n="tw_pl_review_intensity">强度</span>
+                                        <select id="plan-review-intensity" class="tw-select"></select>
+                                    </label>
+                                </div>
+                                <div class="tw-field-row">
+                                    <label class="tw-field">
+                                        <span data-i18n="tw_pl_kind">课型</span>
+                                        <select id="plan-review-kind" class="tw-select"></select>
+                                    </label>
+                                    <label class="tw-field">
+                                        <span data-i18n="tw_pl_review_fill">排课方式</span>
+                                        <span class="tw-hint" data-i18n="tw_pl_review_fill_hint">优先使用本周课表节次，不足时自动补「第 N 课时」。</span>
+                                    </label>
+                                </div>
+                                <p id="plan-review-note" class="tw-hint"></p>
+                                <p id="plan-review-status" class="tw-status" role="status"></p>
+                                <div class="tw-modal-actions">
+                                    <button type="button" class="tw-btn" onclick="twPlCloseDialogs()" data-i18n="tw_cancel">取消</button>
+                                    <button type="submit" class="tw-btn tw-btn-primary" data-i18n="tw_pl_review_generate">生成复习课</button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+
+                    <!-- ---------- pick from progress dialog ---------- -->
+                    <div id="plan-progress-dialog" class="tw-modal hidden">
+                        <div class="tw-modal-scrim" onclick="twPlCloseDialogs()"></div>
+                        <div class="tw-modal-card tw-modal-wide" role="dialog" aria-modal="true"
+                             aria-labelledby="plan-progress-title">
+                            <div class="tw-modal-head">
+                                <h2 id="plan-progress-title" data-i18n="tw_pl_progress_title">从教学进度添加课题</h2>
+                                <button type="button" class="tw-icon-btn" onclick="twPlCloseDialogs()"
+                                        data-i18n-aria-label="tw_cancel" aria-label="取消">
+                                    <i class="fas fa-xmark" aria-hidden="true"></i>
+                                </button>
+                            </div>
+                            <p class="tw-hint" data-i18n="tw_pl_progress_desc">点选一个课题，填入当前周的新课节；原进度数据不变。</p>
+                            <div id="plan-progress-list" class="tw-pl-pick-list"></div>
+                        </div>
+                    </div>
+
+                    <!-- ---------- term start dialog ---------- -->
+                    <div id="plan-term-dialog" class="tw-modal hidden">
+                        <div class="tw-modal-scrim" onclick="twPlCloseDialogs()"></div>
+                        <div class="tw-modal-card" role="dialog" aria-modal="true" aria-labelledby="plan-term-title">
+                            <div class="tw-modal-head">
+                                <h2 id="plan-term-title" data-i18n="tw_pl_term_title">学期起始日</h2>
+                                <button type="button" class="tw-icon-btn" onclick="twPlCloseDialogs()"
+                                        data-i18n-aria-label="tw_cancel" aria-label="取消">
+                                    <i class="fas fa-xmark" aria-hidden="true"></i>
+                                </button>
+                            </div>
+                            <form id="plan-term-form" onsubmit="twPlSubmitTerm(event)">
+                                <p class="tw-hint" data-i18n="tw_pl_term_desc">用于计算「第 N 周」，只保存在本机浏览器。</p>
+                                <label class="tw-field">
+                                    <span data-i18n="tw_pl_term_start">学期第一周的周一</span>
+                                    <input id="plan-term-date" class="tw-input" type="date" required>
+                                </label>
+                                <div class="tw-modal-actions">
+                                    <button type="button" class="tw-btn" onclick="twPlCloseDialogs()" data-i18n="tw_cancel">取消</button>
+                                    <button type="submit" class="tw-btn tw-btn-primary" data-i18n="tw_save">保存</button>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+
+                    <!-- legacy topic dialogs, unchanged ids for progress.js -->
                     <div id="topic-dialog" class="tw-modal hidden">
                         <div class="tw-modal-scrim" onclick="twPrCloseDialogs()"></div>
                         <div class="tw-modal-card" role="dialog" aria-modal="true" aria-labelledby="topic-dialog-title">
