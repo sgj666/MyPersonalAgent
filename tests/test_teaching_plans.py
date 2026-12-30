@@ -66,7 +66,7 @@ def test_plan_crud_week_uniqueness_and_validation(tmp_path):
         store.upsert_plan(klass["id"], WEEK, week_type="holiday")
     with pytest.raises(ValueError):
         store.upsert_plan(klass["id"], "2026-02-30")
-    with pytest.raises(HealthError := ValueError):
+    with pytest.raises(ValueError):
         store.upsert_plan(klass["id"], WEEK, colour="red")
     with pytest.raises(KeyError):
         store.upsert_plan("missing", WEEK)
