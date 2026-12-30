@@ -191,6 +191,7 @@ function loadPlansView() {
         if (day) day.addEventListener('change', twPlLessonSlotChanged);
         if (period) period.addEventListener('input', twPlLessonSlotChanged);
     }
+    if (typeof twPlAiOnViewLoad === 'function') twPlAiOnViewLoad();
     if (!twPlWeekStart) twPlWeekStart = twPlMondayOf(twAcadToday());
     if (twPlTab === 'progress') {
         twPlShowTab('progress');

@@ -23,6 +23,12 @@
                                             <span data-i18n="tw_pl_tab_progress">教学进度（课题库）</span>
                                         </button>
                                     </div>
+                                    <button type="button" id="plan-ai-btn" class="tw-btn tw-pl-ai-btn"
+                                            aria-haspopup="dialog" aria-controls="plan-ai-drawer"
+                                            aria-expanded="false" onclick="twPlAiOpen()">
+                                        <i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i>
+                                        <span data-i18n="tw_pl_ai_assistant">AI 助手</span>
+                                    </button>
                                 </div>
                             </header>
 
@@ -215,6 +221,61 @@
                             </div>
 
                         </div>
+                    </div>
+
+                    <!-- ---------- AI assistant drawer ---------- -->
+                    <div id="plan-ai-layer" class="tw-pl-ai-layer hidden">
+                        <div class="tw-pl-ai-scrim" onclick="twPlAiClose()"></div>
+                        <aside id="plan-ai-drawer" class="tw-pl-ai-drawer" role="dialog" aria-modal="true"
+                               aria-labelledby="plan-ai-title" tabindex="-1">
+                            <div id="plan-ai-resize" class="tw-pl-ai-resize" role="separator"
+                                 aria-orientation="vertical" aria-label="拖动调整宽度，双击恢复"
+                                 data-i18n-aria-label="tw_pl_ai_resize"
+                                 title="拖动调整宽度，双击恢复" data-i18n-title="tw_pl_ai_resize"
+                                 aria-valuemin="380" aria-valuemax="940" aria-valuenow="470"></div>
+                            <header class="tw-pl-ai-head">
+                                <div>
+                                    <h2 id="plan-ai-title" data-i18n="tw_pl_ai_assistant">AI 助手</h2>
+                                    <p data-i18n="tw_pl_ai_scene">可以帮你排周计划、安排复习周、检查计划</p>
+                                </div>
+                                <button type="button" class="tw-icon-btn tw-pl-ai-close" onclick="twPlAiClose()"
+                                        aria-label="关闭" data-i18n-aria-label="tw_pl_ai_close"
+                                        title="关闭" data-i18n-title="tw_pl_ai_close">
+                                    <i class="fas fa-xmark" aria-hidden="true"></i>
+                                </button>
+                            </header>
+                            <div id="plan-ai-messages" class="tw-pl-ai-messages" role="log"
+                                 aria-live="polite" aria-label="对话"></div>
+                            <div id="plan-ai-suggestions" class="tw-pl-ai-suggestions"
+                                 aria-label="推荐问题" data-i18n-aria-label="tw_pl_ai_suggestions">
+                                <p class="tw-pl-ai-empty" data-i18n="tw_pl_ai_empty">可以帮你排周计划、安排复习周、检查计划。有问题直接问我。</p>
+                                <button type="button" class="tw-pl-ai-chip" onclick="twPlAiFillSuggestion(this)">
+                                    <span data-i18n="tw_pl_ai_q1">帮我排本周的课</span>
+                                </button>
+                                <button type="button" class="tw-pl-ai-chip" onclick="twPlAiFillSuggestion(this)">
+                                    <span data-i18n="tw_pl_ai_q2">这周想上复习课，怎么安排？</span>
+                                </button>
+                                <button type="button" class="tw-pl-ai-chip" onclick="twPlAiFillSuggestion(this)">
+                                    <span data-i18n="tw_pl_ai_q3">检查一下我的计划有没有遗漏</span>
+                                </button>
+                                <button type="button" class="tw-pl-ai-chip" onclick="twPlAiFillSuggestion(this)">
+                                    <span data-i18n="tw_pl_ai_q4">把未完成的课顺延到下周</span>
+                                </button>
+                            </div>
+                            <form id="plan-ai-form" class="tw-pl-ai-composer" onsubmit="twPlAiOnSubmit(event)">
+                                <label class="tw-sr-only" for="plan-ai-input" data-i18n="tw_pl_ai_input_label">给 AI 助手发消息</label>
+                                <textarea id="plan-ai-input" class="tw-textarea tw-pl-ai-input" rows="2" maxlength="2000"
+                                          data-i18n-placeholder="tw_pl_ai_placeholder"
+                                          placeholder="描述你的需求，Enter 发送，Shift+Enter 换行"></textarea>
+                                <div class="tw-pl-ai-composer-row">
+                                    <span class="tw-pl-ai-hint" data-i18n="tw_pl_ai_hint">我会先读你的计划、进度、课表和班级数据</span>
+                                    <button type="submit" id="plan-ai-send" class="tw-btn tw-btn-sm tw-btn-primary tw-pl-ai-send">
+                                        <i class="fas fa-paper-plane" aria-hidden="true"></i>
+                                        <span data-i18n="tw_pl_ai_send">发送</span>
+                                    </button>
+                                </div>
+                            </form>
+                        </aside>
                     </div>
 
                     <!-- ---------- lesson edit dialog ---------- -->
