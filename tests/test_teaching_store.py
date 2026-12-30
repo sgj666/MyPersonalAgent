@@ -338,7 +338,7 @@ def test_delete_class_cascades_and_keeps_the_other_class(tmp_path):
     result = store.delete_class(gone["id"])
     assert result["removed"] == {
         "students": 1, "slots": 1, "overrides": 1,
-        "progress": 1, "homework": 1, "exams": 1,
+        "progress": 1, "plans": 0, "homework": 1, "exams": 1,
     }
 
     assert [entry["name"] for entry in store.list_classes()] == ["二班"]

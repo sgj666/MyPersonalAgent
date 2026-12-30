@@ -7,6 +7,7 @@ One JSON document per domain under ``<state_root>/teaching/``:
     students.json  {version, students:[{id,class_id,no,name,gender,tags,note}]}
     timetable.json {version, periods, slots, overrides}
     progress.json  {version, items:[{id,class_id,topic,planned_periods,taught_periods,order,updated_at}]}
+    plans.json     {version, plans:[{id,class_id,week_start,week_type,theme,goals,notes,lessons:[...]}]}
     homework.json  {version, items:[...], records:{hw_id:{student_id:state}}}
     exams.json     {version, exams:[...]}
     scores.json    {version, by_exam:{exam_id:{student_id:{total,items}}}}
@@ -50,6 +51,7 @@ FILES = {
     "students": "students.json",
     "timetable": "timetable.json",
     "progress": "progress.json",
+    "plans": "plans.json",
     "homework": "homework.json",
     "exams": "exams.json",
     "scores": "scores.json",
@@ -99,6 +101,12 @@ CLASSLESS_KINDS = ("research", "duty")
 #: Homework types (练习/试卷/预习/项目/订正).
 HOMEWORK_KINDS = ("practice", "paper", "preview", "project", "correction")
 
+#: Weekly plan kinds (普通周/复习周/考试周/活动周) and lesson kinds.
+WEEK_TYPES = ("normal", "review", "exam", "activity")
+LESSON_KINDS = ("new", "review", "practice", "comment", "quiz", "review_quiz", "test", "activity")
+LESSON_STATUSES = ("planned", "done", "carried")
+INTENSITIES = ("light", "standard", "intensive")
+
 #: Per-student homework states.
 SUBMISSION_STATES = ("submitted", "excellent", "fix", "missing")
 
@@ -119,10 +127,22 @@ MAX_ITEM_KEY = 20
 MAX_ITEM_LABEL = 40
 MAX_ITEMS = 30
 MAX_TEACHER = 40
+MAX_PLAN_THEME = 120
+MAX_PLAN_TEXT = 1000
+MAX_LESSON_TOPIC = 160
+MAX_LESSON_TEXT = 1000
+MAX_LESSON_TIME = 60
+MAX_SCOPE_ITEM = 120
+MAX_SCOPE_SIZE = 60
 
 _CLASS_FIELDS = ("name", "grade", "subject", "room")
 _STUDENT_FIELDS = ("class_id", "no", "name", "gender", "tags", "note")
 _PROGRESS_FIELDS = ("class_id", "topic", "planned_periods", "taught_periods", "order")
+_PLAN_FIELDS = ("week_type", "theme", "goals", "notes")
+_LESSON_FIELDS = (
+    "day", "period", "time_label", "kind", "topic", "objectives",
+    "key_points", "activities", "homework", "resources", "status", "order",
+)
 _HOMEWORK_FIELDS = ("class_ids", "title", "kind", "due")
 _EXAM_FIELDS = ("class_ids", "name", "subject", "full_score", "date", "items")
 
@@ -348,6 +368,62 @@ def _clean_progress(fields: dict) -> dict:
     if "taught_periods" in fields:
         clean["taught_periods"] = _int_field(fields["taught_periods"],
                                             "taught_periods", minimum=0)
+    if "order" in fields:
+        clean["order"] = _int_field(fields["order"], "order", minimum=0)
+    return clean
+
+
+def _monday(value, field: str = "week_start") -> str:
+    """A YYYY-MM-DD date snapped to the Monday of its week."""
+    text = _date_field(value, field)
+    day = date.fromisoformat(text)
+    return (day - timedelta(days=day.weekday())).isoformat()
+
+
+def _clean_plan_fields(fields: dict) -> dict:
+    unknown = set(fields) - set(_PLAN_FIELDS)
+    if unknown:
+        raise ValueError(f"unknown field(s): {', '.join(sorted(unknown))}")
+    clean = {}
+    if "week_type" in fields:
+        clean["week_type"] = _enum(fields["week_type"], "week_type", WEEK_TYPES)
+    if "theme" in fields:
+        clean["theme"] = _text_field(fields["theme"], "theme", limit=MAX_PLAN_THEME)
+    if "goals" in fields:
+        clean["goals"] = _text_field(fields["goals"], "goals", limit=MAX_PLAN_TEXT)
+    if "notes" in fields:
+        clean["notes"] = _text_field(fields["notes"], "notes", limit=MAX_PLAN_TEXT)
+    return clean
+
+
+def _clean_lesson_fields(fields: dict) -> dict:
+    unknown = set(fields) - set(_LESSON_FIELDS)
+    if unknown:
+        raise ValueError(f"unknown field(s): {', '.join(sorted(unknown))}")
+    clean = {}
+    if "day" in fields:
+        day = _int_field(fields["day"], "day", minimum=1)
+        if day > 7:
+            raise ValueError("day must be between 1 and 7")
+        clean["day"] = day
+    if "period" in fields:
+        if fields["period"] is None or fields["period"] == "":
+            clean["period"] = None
+        else:
+            clean["period"] = _int_field(fields["period"], "period", minimum=1)
+    if "time_label" in fields:
+        clean["time_label"] = _text_field(fields["time_label"], "time_label",
+                                          limit=MAX_LESSON_TIME)
+    if "kind" in fields:
+        clean["kind"] = _enum(fields["kind"], "kind", LESSON_KINDS)
+    if "topic" in fields:
+        clean["topic"] = _text_field(fields["topic"], "topic", required=True,
+                                     limit=MAX_LESSON_TOPIC)
+    for field in ("objectives", "key_points", "activities", "homework", "resources"):
+        if field in fields:
+            clean[field] = _text_field(fields[field], field, limit=MAX_LESSON_TEXT)
+    if "status" in fields:
+        clean["status"] = _enum(fields["status"], "status", LESSON_STATUSES)
     if "order" in fields:
         clean["order"] = _int_field(fields["order"], "order", minimum=0)
     return clean
@@ -930,6 +1006,75 @@ def _normalize_progress(raw) -> Optional[dict]:
     }
 
 
+def _normalize_lesson(raw) -> Optional[dict]:
+    if not isinstance(raw, dict):
+        return None
+    lesson_id = _text(raw.get("id"))
+    if not lesson_id:
+        return None
+    try:
+        day = _int_field(raw.get("day"), "day", minimum=1)
+    except ValueError:
+        day = 1
+    if day > 7:
+        day = 7
+    period = raw.get("period")
+    if isinstance(period, bool) or not _is_number(period) or int(period) < 1:
+        period = None
+    else:
+        period = int(period)
+    kind = raw.get("kind") if raw.get("kind") in LESSON_KINDS else "new"
+    status = raw.get("status") if raw.get("status") in LESSON_STATUSES else "planned"
+    return {
+        "id": lesson_id,
+        "day": day,
+        "period": period,
+        "time_label": _text(raw.get("time_label"))[:MAX_LESSON_TIME],
+        "kind": kind,
+        "topic": _text(raw.get("topic"))[:MAX_LESSON_TOPIC],
+        "objectives": _text(raw.get("objectives"))[:MAX_LESSON_TEXT],
+        "key_points": _text(raw.get("key_points"))[:MAX_LESSON_TEXT],
+        "activities": _text(raw.get("activities"))[:MAX_LESSON_TEXT],
+        "homework": _text(raw.get("homework"))[:MAX_LESSON_TEXT],
+        "resources": _text(raw.get("resources"))[:MAX_LESSON_TEXT],
+        "status": status,
+        "order": _lenient_int(raw.get("order")),
+        "updated_at": _text(raw.get("updated_at")),
+    }
+
+
+def _normalize_plan(raw) -> Optional[dict]:
+    if not isinstance(raw, dict):
+        return None
+    plan_id = _text(raw.get("id"))
+    class_id = _text(raw.get("class_id"))
+    try:
+        week_start = _monday(raw.get("week_start"))
+    except ValueError:
+        return None
+    if not plan_id or not class_id:
+        return None
+    week_type = raw.get("week_type") if raw.get("week_type") in WEEK_TYPES else "normal"
+    lessons = []
+    raw_lessons = raw.get("lessons")
+    if isinstance(raw_lessons, list):
+        for entry in raw_lessons:
+            lesson = _normalize_lesson(entry)
+            if lesson is not None:
+                lessons.append(lesson)
+    return {
+        "id": plan_id,
+        "class_id": class_id,
+        "week_start": week_start,
+        "week_type": week_type,
+        "theme": _text(raw.get("theme"))[:MAX_PLAN_THEME],
+        "goals": _text(raw.get("goals"))[:MAX_PLAN_TEXT],
+        "notes": _text(raw.get("notes"))[:MAX_PLAN_TEXT],
+        "lessons": lessons,
+        "updated_at": _text(raw.get("updated_at")),
+    }
+
+
 def _normalize_homework(raw) -> Optional[dict]:
     if not isinstance(raw, dict):
         return None
@@ -1125,6 +1270,9 @@ class TeachingStore:
     def _progress(self) -> List[dict]:
         return self._records("progress", "items", _normalize_progress)
 
+    def _plans(self) -> List[dict]:
+        return self._records("plans", "plans", _normalize_plan)
+
     def _homework_items(self) -> List[dict]:
         return self._records("homework", "items", _normalize_homework)
 
@@ -1258,10 +1406,11 @@ class TeachingStore:
             "slots": 0,
             "overrides": 0,
             "progress": 0,
+            "plans": 0,
             "homework": 0,
             "exams": 0,
         }
-        with self._locked("classes", "students", "timetable", "progress",
+        with self._locked("classes", "students", "timetable", "progress", "plans",
                           "homework", "exams", "scores"):
             classes = self._classes()
             self._find(classes, class_id)
@@ -1291,6 +1440,12 @@ class TeachingStore:
             removed["progress"] = len(progress) - len(kept_progress)
             if removed["progress"]:
                 self._write_doc("progress", {"items": kept_progress})
+
+            plans = self._plans()
+            kept_plans = [plan for plan in plans if plan["class_id"] != class_id]
+            removed["plans"] = len(plans) - len(kept_plans)
+            if removed["plans"]:
+                self._write_doc("plans", {"plans": kept_plans})
 
             items, records = self._homework_doc()
             kept_items = []
@@ -2033,6 +2188,506 @@ class TeachingStore:
                 "items": [item for item in items if item["id"] != item_id],
             })
             return True
+
+    # --- Weekly teaching plans --------------------------------------------
+
+    def _plan_by_week(self, plans: List[dict], class_id: str,
+                      week_start: str) -> Optional[dict]:
+        for plan in plans:
+            if plan["class_id"] == class_id and plan["week_start"] == week_start:
+                return plan
+        return None
+
+    def _plan_by_id(self, plans: List[dict], plan_id: str) -> dict:
+        return self._find(plans, _key(plan_id))
+
+    def _plan_lesson(self, plans: List[dict], lesson_id: str):
+        lesson_id = _key(lesson_id)
+        for plan in plans:
+            for lesson in plan["lessons"]:
+                if lesson["id"] == lesson_id:
+                    return plan, lesson
+        raise KeyError(lesson_id)
+
+    @staticmethod
+    def _plan_lesson_ids(plans: List[dict]) -> set:
+        return {lesson["id"] for plan in plans for lesson in plan["lessons"]}
+
+    def _new_plan_record(self, plans: List[dict], class_id: str,
+                         week_start: str, clean: Optional[dict] = None) -> dict:
+        clean = clean or {}
+        return {
+            "id": _new_id(plan["id"] for plan in plans),
+            "class_id": class_id,
+            "week_start": week_start,
+            "week_type": clean.get("week_type", "normal"),
+            "theme": clean.get("theme", ""),
+            "goals": clean.get("goals", ""),
+            "notes": clean.get("notes", ""),
+            "lessons": [],
+            "updated_at": _now(),
+        }
+
+    def _plan_timetable_slots(self, timetable: dict, class_id: str,
+                              week_start: str) -> List[dict]:
+        """That class's own timetable periods in the Monday–Sunday week."""
+        periods = {entry["index"]: entry for entry in timetable["periods"]}
+        overrides = {
+            (item["date"], item["period"]): item
+            for item in timetable["overrides"]
+        }
+        start = date.fromisoformat(week_start)
+        slots: List[dict] = []
+        for slot in timetable["slots"]:
+            if slot["class_id"] != class_id or slot.get("mine") is False:
+                continue
+            weekday = int(slot["weekday"])
+            if weekday < 1 or weekday > 7:
+                continue
+            day_date = start + timedelta(days=weekday - 1)
+            override = overrides.get((day_date.isoformat(), slot["period"]))
+            if override is not None:
+                if override["state"] == "cancelled":
+                    continue
+                if override["class_id"] and override["class_id"] != class_id:
+                    continue
+            entry = periods.get(slot["period"], {})
+            start_time = _text(entry.get("start"))
+            end_time = _text(entry.get("end"))
+            label = f"{start_time}–{end_time}" if start_time and end_time else ""
+            subject = (override.get("subject") if override else "") or slot.get("subject", "")
+            slots.append({
+                "day": weekday,
+                "date": day_date.isoformat(),
+                "period": int(slot["period"]),
+                "start": start_time,
+                "end": end_time,
+                "time_label": label,
+                "subject": subject,
+            })
+        slots.sort(key=lambda item: (item["day"], item["period"]))
+        return slots
+
+    def list_plans(self, class_id: Optional[str] = None,
+                   from_week: Optional[str] = None,
+                   weeks: Optional[int] = None) -> List[dict]:
+        with self._locked("plans", "classes"):
+            plans = self._plans()
+            if class_id is not None:
+                class_id = _key(class_id, "class_id")
+                self._find(self._classes(), class_id)
+                plans = [plan for plan in plans if plan["class_id"] == class_id]
+            if from_week is not None:
+                start = date.fromisoformat(_monday(from_week, "from"))
+                weeks = 8 if weeks is None else _int_field(weeks, "weeks", minimum=1)
+                if weeks > 52:
+                    raise ValueError("weeks must be at most 52")
+                end = start + timedelta(days=7 * (weeks - 1))
+                plans = [
+                    plan for plan in plans
+                    if start <= date.fromisoformat(plan["week_start"]) <= end
+                ]
+            return sorted(plans, key=lambda plan: (plan["week_start"], plan["class_id"]))
+
+    def get_plan_week(self, class_id: str, week_start: str) -> dict:
+        class_id = _key(class_id, "class_id")
+        monday = _monday(week_start)
+        with self._locked("plans", "classes", "timetable"):
+            self._find(self._classes(), class_id)
+            plan = self._plan_by_week(self._plans(), class_id, monday)
+            slots = self._plan_timetable_slots(self._timetable_doc(), class_id, monday)
+        end = (date.fromisoformat(monday) + timedelta(days=6)).isoformat()
+        return {"plan": plan, "week_start": monday, "week_end": end, "slots": slots}
+
+    def upsert_plan(self, class_id, week_start, **fields) -> dict:
+        class_id = _key(class_id, "class_id")
+        monday = _monday(week_start)
+        clean = _clean_plan_fields(fields)
+        with self._locked("classes", "plans"):
+            self._require_classes(self._classes(), [class_id])
+            plans = self._plans()
+            record = self._plan_by_week(plans, class_id, monday)
+            if record is None:
+                record = self._new_plan_record(plans, class_id, monday, clean)
+                plans.append(record)
+            else:
+                record.update(clean)
+                record["updated_at"] = _now()
+            self._write_doc("plans", {"plans": plans})
+            return record
+
+    def update_plan(self, plan_id: str, **fields) -> dict:
+        clean = _clean_plan_fields(fields)
+        if not clean:
+            raise ValueError("no fields to update")
+        with self._locked("plans"):
+            plans = self._plans()
+            record = self._plan_by_id(plans, plan_id)
+            record.update(clean)
+            record["updated_at"] = _now()
+            self._write_doc("plans", {"plans": plans})
+            return record
+
+    def delete_plan(self, plan_id: str) -> bool:
+        plan_id = _key(plan_id)
+        with self._locked("plans"):
+            plans = self._plans()
+            self._find(plans, plan_id)
+            self._write_doc("plans", {
+                "plans": [plan for plan in plans if plan["id"] != plan_id],
+            })
+            return True
+
+    def add_lesson(self, lesson_fields: dict, *, plan_id=None, class_id=None,
+                   week_start=None) -> dict:
+        clean = _clean_lesson_fields(lesson_fields)
+        if "day" not in clean:
+            raise ValueError("day is required")
+        if "topic" not in clean or not clean["topic"]:
+            raise ValueError("topic is required")
+        with self._locked("classes", "plans"):
+            plans = self._plans()
+            if plan_id is not None:
+                plan = self._plan_by_id(plans, plan_id)
+            else:
+                if class_id is None or week_start is None:
+                    raise ValueError("class_id and week_start are required")
+                class_id = _key(class_id, "class_id")
+                monday = _monday(week_start)
+                self._require_classes(self._classes(), [class_id])
+                plan = self._plan_by_week(plans, class_id, monday)
+                if plan is None:
+                    plan = self._new_plan_record(plans, class_id, monday)
+                    plans.append(plan)
+            lesson = {
+                "id": _new_id(self._plan_lesson_ids(plans)),
+                "day": clean["day"],
+                "period": clean.get("period"),
+                "time_label": clean.get("time_label", ""),
+                "kind": clean.get("kind", "new"),
+                "topic": clean["topic"],
+                "objectives": clean.get("objectives", ""),
+                "key_points": clean.get("key_points", ""),
+                "activities": clean.get("activities", ""),
+                "homework": clean.get("homework", ""),
+                "resources": clean.get("resources", ""),
+                "status": clean.get("status", "planned"),
+                "order": clean.get("order", max(
+                    (item["order"] for item in plan["lessons"]), default=0) + 1),
+                "updated_at": _now(),
+            }
+            plan["lessons"].append(lesson)
+            plan["updated_at"] = _now()
+            self._write_doc("plans", {"plans": plans})
+            return lesson
+
+    def update_lesson(self, lesson_id: str, **fields) -> dict:
+        clean = _clean_lesson_fields(fields)
+        if not clean:
+            raise ValueError("no fields to update")
+        with self._locked("plans"):
+            plans = self._plans()
+            plan, lesson = self._plan_lesson(plans, lesson_id)
+            lesson.update(clean)
+            lesson["updated_at"] = _now()
+            plan["updated_at"] = _now()
+            self._write_doc("plans", {"plans": plans})
+            return lesson
+
+    def delete_lesson(self, lesson_id: str) -> bool:
+        lesson_id = _key(lesson_id)
+        with self._locked("plans"):
+            plans = self._plans()
+            plan, _lesson = self._plan_lesson(plans, lesson_id)
+            plan["lessons"] = [item for item in plan["lessons"]
+                               if item["id"] != lesson_id]
+            plan["updated_at"] = _now()
+            self._write_doc("plans", {"plans": plans})
+            return True
+
+    def move_lesson(self, lesson_id: str, day, period=None,
+                    time_label=None) -> dict:
+        fields = {"day": day, "period": period}
+        if time_label is not None:
+            fields["time_label"] = time_label
+        return self.update_lesson(lesson_id, **fields)
+
+    def copy_week(self, class_id: str, from_week: str, to_week: str,
+                  overwrite: bool = False) -> dict:
+        class_id = _key(class_id, "class_id")
+        source_week = _monday(from_week, "from_week")
+        target_week = _monday(to_week, "to_week")
+        if source_week == target_week:
+            raise ValueError("from_week and to_week must differ")
+        if not isinstance(overwrite, bool):
+            raise ValueError("overwrite must be a boolean")
+        with self._locked("classes", "plans"):
+            self._require_classes(self._classes(), [class_id])
+            plans = self._plans()
+            source = self._plan_by_week(plans, class_id, source_week)
+            if source is None:
+                raise KeyError(from_week)
+            target = self._plan_by_week(plans, class_id, target_week)
+            if target is not None and not overwrite:
+                return {"plan": target, "skipped": True, "copied": 0}
+            lesson_ids = self._plan_lesson_ids(plans)
+            copied = []
+            for item in source["lessons"]:
+                new_id = _new_id(lesson_ids)
+                lesson_ids.add(new_id)
+                copied.append({
+                    **item,
+                    "id": new_id,
+                    "status": "planned",
+                    "updated_at": _now(),
+                })
+            if target is None:
+                target = self._new_plan_record(plans, class_id, target_week)
+                plans.append(target)
+            target.update({
+                "week_type": source["week_type"],
+                "theme": source["theme"],
+                "goals": source["goals"],
+                "notes": source["notes"],
+                "lessons": copied,
+                "updated_at": _now(),
+            })
+            self._write_doc("plans", {"plans": plans})
+            return {"plan": target, "skipped": False, "copied": len(copied)}
+
+    def from_timetable(self, class_id: str, week_start: str) -> dict:
+        class_id = _key(class_id, "class_id")
+        monday = _monday(week_start)
+        with self._locked("classes", "plans", "timetable"):
+            self._require_classes(self._classes(), [class_id])
+            plans = self._plans()
+            plan = self._plan_by_week(plans, class_id, monday)
+            if plan is None:
+                plan = self._new_plan_record(plans, class_id, monday)
+                plans.append(plan)
+            slots = self._plan_timetable_slots(
+                self._timetable_doc(), class_id, monday)
+            taken = {
+                (item["day"], item["period"])
+                for item in plan["lessons"]
+                if item["period"] is not None
+            }
+            lesson_ids = self._plan_lesson_ids(plans)
+            added = 0
+            skipped = 0
+            order = max((item["order"] for item in plan["lessons"]), default=0)
+            for slot in slots:
+                key = (slot["day"], slot["period"])
+                if key in taken:
+                    skipped += 1
+                    continue
+                order += 1
+                new_id = _new_id(lesson_ids)
+                lesson_ids.add(new_id)
+                plan["lessons"].append({
+                    "id": new_id,
+                    "day": slot["day"],
+                    "period": slot["period"],
+                    "time_label": slot["time_label"],
+                    "kind": "new",
+                    "topic": "",
+                    "objectives": "",
+                    "key_points": "",
+                    "activities": "",
+                    "homework": "",
+                    "resources": "",
+                    "status": "planned",
+                    "order": order,
+                    "updated_at": _now(),
+                })
+                taken.add(key)
+                added += 1
+            if added:
+                plan["updated_at"] = _now()
+            self._write_doc("plans", {"plans": plans})
+            return {"plan": plan, "added": added, "skipped": skipped,
+                    "slots": len(slots)}
+
+    @staticmethod
+    def _review_activities(duration: int, intensity: str) -> str:
+        ratios = {
+            "light": (0.25, 0.25, 0.25, 0.15, 0.10),
+            "standard": (0.20, 0.25, 0.30, 0.15, 0.10),
+            "intensive": (0.15, 0.20, 0.35, 0.20, 0.10),
+        }[intensity]
+        names = ("回顾梳理", "典型例题", "变式练习", "当堂检测", "讲评")
+        parts = [max(1, int(duration * ratio)) for ratio in ratios]
+        while sum(parts) > duration:
+            index = max(range(len(parts)), key=lambda i: parts[i])
+            parts[index] -= 1
+        while sum(parts) < duration:
+            parts[2] += 1
+        return " → ".join(f"{name}（{minutes}分钟）"
+                          for name, minutes in zip(names, parts))
+
+    def review_week(self, class_id: str, week_start: str, topics,
+                    count=4, duration=40, intensity="standard",
+                    kind="review", keep_existing=False) -> dict:
+        class_id = _key(class_id, "class_id")
+        monday = _monday(week_start)
+        raw_topics = topics
+        if isinstance(raw_topics, str):
+            raw_topics = raw_topics.replace("，", "\n").replace(",", "\n").splitlines()
+        if not isinstance(raw_topics, list):
+            raise ValueError("topics must be a list")
+        scope: List[str] = []
+        for value in raw_topics:
+            item = _text_field(value, "topics", limit=MAX_SCOPE_ITEM)
+            if item and item not in scope:
+                scope.append(item)
+        if not scope:
+            raise ValueError("topics is required")
+        if len(scope) > MAX_SCOPE_SIZE:
+            raise ValueError(f"topics must have at most {MAX_SCOPE_SIZE} items")
+        count = _int_field(count, "count", minimum=1)
+        if count > 20:
+            raise ValueError("count must be at most 20")
+        duration = _int_field(duration, "duration", minimum=10)
+        if duration > 180:
+            raise ValueError("duration must be at most 180")
+        intensity = _enum(intensity, "intensity", INTENSITIES)
+        kind = _enum(kind, "kind", LESSON_KINDS)
+        if not isinstance(keep_existing, bool):
+            raise ValueError("keep_existing must be a boolean")
+
+        groups: List[List[str]] = []
+        if len(scope) >= count:
+            base, extra = divmod(len(scope), count)
+            cursor = 0
+            for index in range(count):
+                size = base + (1 if index < extra else 0)
+                groups.append(scope[cursor:cursor + size])
+                cursor += size
+        else:
+            for index in range(count):
+                groups.append([scope[index % len(scope)]])
+
+        with self._locked("classes", "plans", "timetable"):
+            self._require_classes(self._classes(), [class_id])
+            plans = self._plans()
+            plan = self._plan_by_week(plans, class_id, monday)
+            if plan is None:
+                plan = self._new_plan_record(plans, class_id, monday)
+                plans.append(plan)
+            slots = self._plan_timetable_slots(
+                self._timetable_doc(), class_id, monday)
+            candidates = list(slots[:count])
+            while len(candidates) < count:
+                index = len(candidates)
+                candidates.append({
+                    "day": (index % 5) + 1,
+                    "period": None,
+                    "time_label": f"第 {index + 1} 课时",
+                })
+            lesson_ids = self._plan_lesson_ids(plans)
+            now = _now()
+            activities = self._review_activities(duration, intensity)
+            generated = []
+            for index, group in enumerate(groups):
+                label = "、".join(group)
+                slot = candidates[index]
+                lesson_id = _new_id(lesson_ids)
+                lesson_ids.add(lesson_id)
+                final = count > 1 and index == count - 1
+                generated.append({
+                    "id": lesson_id,
+                    "day": slot["day"],
+                    "period": slot.get("period"),
+                    "time_label": slot.get("time_label", ""),
+                    "kind": kind,
+                    "topic": f"复习：{label}"[:MAX_LESSON_TOPIC],
+                    "objectives": (
+                        f"围绕{label}梳理知识脉络，巩固核心考点，"
+                        "能独立完成基础题与变式题。"
+                    )[:MAX_LESSON_TEXT],
+                    "key_points": (
+                        f"重点：{group[0]} 的核心知识；"
+                        f"难点：{label} 的综合运用与易错点辨析。"
+                    )[:MAX_LESSON_TEXT],
+                    "activities": activities,
+                    "homework": (
+                        f"完成《{label}》复习检测卷，订正错题并整理错因。"
+                        if final else
+                        f"完成《{label}》复习学案基础题，整理错题 1–2 道。"
+                    )[:MAX_LESSON_TEXT],
+                    "resources": "教材、复习学案、错题本",
+                    "status": "planned",
+                    "order": (max((item["order"] for item in plan["lessons"]),
+                                  default=0) + index + 1)
+                    if keep_existing else index + 1,
+                    "updated_at": now,
+                })
+            if keep_existing:
+                plan["lessons"].extend(generated)
+            else:
+                plan["lessons"] = generated
+            plan["week_type"] = "review"
+            if not plan.get("theme"):
+                plan["theme"] = (
+                    f"{scope[0]} 等复习周" if len(scope) > 1 else f"{scope[0]} 复习周"
+                )[:MAX_PLAN_THEME]
+            if not plan.get("goals"):
+                plan["goals"] = f"复习巩固：{'、'.join(scope)}"[:MAX_PLAN_TEXT]
+            plan["updated_at"] = now
+            self._write_doc("plans", {"plans": plans})
+            return {"plan": plan, "lessons": generated}
+
+    def carry_over(self, class_id: str, from_week: str, to_week: str) -> dict:
+        class_id = _key(class_id, "class_id")
+        source_week = _monday(from_week, "from_week")
+        target_week = _monday(to_week, "to_week")
+        if source_week == target_week:
+            raise ValueError("from_week and to_week must differ")
+        with self._locked("classes", "plans"):
+            self._require_classes(self._classes(), [class_id])
+            plans = self._plans()
+            source = self._plan_by_week(plans, class_id, source_week)
+            if source is None:
+                raise KeyError(from_week)
+            target = self._plan_by_week(plans, class_id, target_week)
+            if target is None:
+                target = self._new_plan_record(plans, class_id, target_week)
+                plans.append(target)
+            def carry_key(item):
+                return (item["topic"], item["kind"], item["day"],
+                        item["period"], item["time_label"])
+
+            existing = {carry_key(item) for item in target["lessons"]}
+            lesson_ids = self._plan_lesson_ids(plans)
+            order = max((item["order"] for item in target["lessons"]), default=0)
+            now = _now()
+            carried = 0
+            for item in source["lessons"]:
+                if item["status"] == "done":
+                    continue
+                key = carry_key(item)
+                if key in existing:
+                    item["status"] = "carried"
+                    item["updated_at"] = now
+                    continue
+                order += 1
+                new_id = _new_id(lesson_ids)
+                lesson_ids.add(new_id)
+                target["lessons"].append({
+                    **item,
+                    "id": new_id,
+                    "status": "planned",
+                    "order": order,
+                    "updated_at": now,
+                })
+                existing.add(key)
+                item["status"] = "carried"
+                item["updated_at"] = now
+                carried += 1
+            source["updated_at"] = now
+            target["updated_at"] = now
+            self._write_doc("plans", {"plans": plans})
+            return {"from_plan": source, "to_plan": target, "carried": carried}
 
     # --- Homework ----------------------------------------------------------
 
