@@ -69,14 +69,21 @@ function twTeachToolFromUrl() {
 }
 
 function loadTeachingView(tab) {
+    // 教学计划 is a full page now (weekly plans + review weeks); the old prompt
+    // tab with the same name sends the teacher there instead of showing a
+    // second, stale form.
+    if (tab === 'schedule') { navigateTo('progress'); return; }
     // The address bar names the tool it opens on (/teaching/card). A link
     // carrying ?tool= -- the home cards' shareable form -- is the fallback,
     // and the lesson plan is what a bare /teaching opens on.
     const routed = TW_TEACH_TOOLS.indexOf(tab) === -1 ? '' : tab;
-    twTeachSelectTool(routed || twTeachToolFromUrl() || 'plan');
+    const initial = routed || twTeachToolFromUrl();
+    if (initial === 'schedule') { navigateTo('progress'); return; }
+    twTeachSelectTool(initial || 'plan');
 }
 
 function twTeachSelectTool(tool) {
+    if (tool === 'schedule') { navigateTo('progress'); return; }
     if (TW_TEACH_TOOLS.indexOf(tool) === -1) return;
     twTeachTool = tool;
     TW_TEACH_TOOLS.forEach(id => {
