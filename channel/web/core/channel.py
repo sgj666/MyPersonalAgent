@@ -45,6 +45,10 @@ from config import conf
 
 @singleton
 class WebChannel(ChatChannel):
+    # The factory stamps this on the instance during app.py startup, but a
+    # direct WSGI boot (dev server, tests) constructs WebChannel itself; keep
+    # the channel type on the class so those sessions are still stored as web.
+    channel_type = "web"
     NOT_SUPPORT_REPLYTYPE = [ReplyType.VOICE]
     _instance = None
     SSE_REPLAY_MAX_EVENTS = 5000
