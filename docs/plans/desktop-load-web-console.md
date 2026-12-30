@@ -410,3 +410,62 @@
 
 - 本文档分支只新增文档，**不改任何生产代码**，不会触发服务器镜像重建或壳发包；当前 2.5.16 客户端与 `https://lessonbench.site:8443` 网页端行为完全不变。
 - 2.5.16 已是发布版本（`cli/VERSION` 与 `desktop/package.json` 均为 `2.5.16`），后续 P0 只在新的 2.5.17 分支/版本里做，不要在同一发布分支上混改；服务端 2.5.16 之后的新功能（周计划等）继续只在 web 迭代即可，桌面端由 2.5.17 web 模式一次性获得。
+
+---
+
+## P0 实现记录（2026-12-31，分支 `sgj666/desktop-web-mode`）
+
+> 范围：只改 `desktop/**` 与本记录；未改 `channel/web/**`、`agent/**`，未合并 PR、未发版/部署、未改版本号（2.5.17 由发版脚本 stamp）。
+
+### 实际改动文件
+
+- `desktop/src/main/web-mode.ts`（新增）：脱离 Electron 的纯决策函数——模式解析（web/remote/local、Win7/8 回退、非 https 非本机回退）、URL 规范化/安全校验、同源导航与 `window.open` 判定、菜单路由映射、权限白名单、fallback URL 构造、切换 session 清理条件、下载文件名清洗。
+- `desktop/src/main/server-config.ts`：`ServerConfig.mode` 增加 `'web'`；`server.json` 路径不变；web 模式空 URL 存默认 `https://lessonbench.site:8443`，只接受 `https://` 或 `http://localhost` / `127.0.0.1` / `[::1]`；手改成不安全 URL 读取时回退 local。
+- `desktop/src/main/index.ts`：
+  - 启动先解析模式；`mode === 'web'` 不启动 Python 后端，创建原生边框窗口（`frame: true`、`titleBarStyle: 'default'`、浅色背景、`contextIsolation: true / nodeIntegration: false / sandbox: true`、**不挂 preload**），保留窗口尺寸/位置持久化、最大化、全屏、缩放角色、单实例、关闭到托盘、防休眠/主题/日志等现有壳能力；页面标题放开跟随 web 的未读计数。
+  - 加载前探测 `${url}/api/health`（3s 超时），失败或 `did-fail-load` 时加载本地 `desktop/resources/web-fallback.html` 兜底页（显示地址、错误、重试/切换服务器/切回本地/打开日志）；`render-process-gone` 也落到兜底页并写日志。
+  - 导航守卫：`will-navigate` / `will-redirect` 只允许 server origin 的 http(s)，其它 http(s) 走 `shell.openExternal`，拒绝 `file:` / `javascript:` / `data:` 等；`setWindowOpenHandler` 同源弹窗在应用内新窗口打开（同 session、无 preload、sandbox），外链走浏览器，危险协议拒绝；`will-attach-webview` 拒绝。守卫通过 `web-contents-created` 覆盖子窗口。
+  - 权限：web 模式 `setPermissionRequestHandler` / `setPermissionCheckHandler` 仅对 server origin 放行 `media`、`notifications`、`clipboard-read`、`clipboard-sanitized-write`、`fullscreen`，其它拒绝；macOS media 请求按音频/视频调用 `systemPreferences.askForMediaAccess`。local/remote 保持原行为。
+  - 下载：web 模式 `will-download` 使用原生保存对话框（默认落在系统下载目录 + `Content-Disposition` 文件名，支持中文/大文件/取消），完成/取消/失败写日志，取消/中断清理未完成文件。
+  - 菜单/托盘/更新兜底：`menu.ts` / `tray.ts` 增加 web 模式路由（New Chat `/`、Home `/home`、Settings `/settings`、Logs `/logs`）、显示/隐藏窗口、Reload（fallback 时重新探测）、Server Settings…、Switch to Local Interface、Open Log Folder、Check for Updates…；`updater.ts` 增加状态监听，web 模式用原生通知/对话框提示可用更新与「重启安装」（下载完成对话框调 `quitAndInstall`），local/remote 仍走原 renderer 面板。
+  - 设置/切换：新增本地最小设置窗口 `resources/web-settings.html` + `settings-preload.ts`（仅该窗口挂载），菜单/托盘/兜底页均可打开；支持切换 local/remote/web、填 URL、显示试点说明、Win7/8 禁用 web 选项。`set-server-config` 切换后清 cookie/cache/session storage（`shouldClearSession` 为真时）、销毁并重建主窗口、按新模式启动后端或探测 web；日志只记录模式与目标 origin。
+  - 开发/自动化覆盖：`COW_DESKTOP_WEB_URL` 可临时强制 web 模式并覆盖地址（不写 `server.json` 也能测）。
+- `desktop/src/main/preload.ts` / `desktop/src/renderer/src/pages/settings/BasicSettings.tsx` / `types.ts` / `i18n.ts`：旧 renderer 设置页增加「网页版界面（试点）」选项与说明，Win7/8 下隐藏；新增 `isWebModeSupported` IPC；类型与中英文文案同步。
+- `desktop/resources/web-fallback.html`、`desktop/resources/web-settings.html`（新增，随 `resources/**/*` 打包）。
+- `desktop/tests/web-mode.test.mjs`、`desktop/tests/server-config.test.mjs`（新增）。
+
+### 配置字段与 opt-in 方式
+
+`server.json`（`userData/server.json`，即 macOS `~/Library/Application Support/CowAgent/server.json` / Windows `%APPDATA%/CowAgent/server.json`）：
+
+```json
+{ "mode": "web", "url": "https://lessonbench.site:8443" }
+```
+
+- `mode`：`local`（默认，内置后端 + 打包 renderer）、`remote`（2.5.16 旧行为，旧 renderer 连远端）、`web`（试点，主窗口加载 web 控制台）。
+- `url`：web / remote 共用；web 留空按默认 `https://lessonbench.site:8443` 保存；web 仅允许 https 或 localhost/127.0.0.1。
+- opt-in 入口：旧 renderer「设置 → 服务器 → 网页版界面（试点）」；或任意模式下菜单/托盘「Server Settings…」（web 模式无法进旧设置时的壳级入口）；也可手改 `server.json`。默认仍是 local/remote，不影响 2.5.16 老用户。
+- Win7/8 legacy：`isLegacyWindows` 检测到 NT 6.x 时 web 模式启动自动回退 local 并弹原生提示，设置窗口禁用 web 选项，IPC 也拒绝保存 web。
+- web 模式登录使用 web 控制台自己的 cookie 会话（`cow_auth_token`），接受从旧 remote 切换后重新登录一次；切换服务器/模式会清 cookie/cache/session storage。
+
+### 本轮自动化验证结果
+
+- `cd desktop && npm run build`：通过（renderer + main tsc）。
+- `node --test tests/web-mode.test.mjs tests/server-config.test.mjs`：17/17 通过；连同仓库其它 `tests/*.test.mjs` 共 75/75 通过。
+- 既有基线（与本次无关）：`node --test tests/export.test.cjs`、`tests/frame-headers.test.cjs` 在纯 Node 下因没有 Electron `app` 直接失败（需用 `npx electron tests/...` 运行）。
+- Electron 实机自动化冒烟（macOS arm64，Electron 33.4.11，`HOME` + `CFFIXED_USER_HOME` 隔离临时 userData，`server.json` 为 mock `mode:web`，CDP 驱动，脚本 `/tmp/qinghe-desktop-web-p0/smoke.mjs`，证据 `/tmp/qinghe-desktop-web-p0/smoke-evidence.json`、`smoke-run.log`、`web-mode-smoke.png`、`fallback-smoke.png`）：
+  - 启动加载 mock 登录页成功，`window.electronAPI` / `require` / `process` 均为 `undefined`（无旧 preload、contextIsolation 生效）。
+  - 点击同源链接导航到 `/home` 成功；`javascript:` 链接与 `file:///etc/passwd` 导航被拦截，页面未跳转。
+  - 停掉 mock 服务器后 reload 触发 `did-fail-load`，显示本地兜底页（地址/错误/四个按钮正确）；从兜底页打开设置窗口（`cowShell` 只在设置窗口存在）；重启 mock 后点击「重试」恢复加载 web 页面。
+  - 权限：server origin `Notification.requestPermission()` = `granted`，`geolocation` permission = `denied`。
+  - 设置窗口切到第二个 mock 服务器：日志出现 `cleared cookie/session storage for server switch` 与 `switched mode=web origin=...`，主窗口重建并加载新服务器页面，旧页面 cookie 为空。
+  - 自动更新检查（未打包 dev）日志 `not packaged, replying not-available`，无报错。
+- 未自动化/待手动验收：真实 `https://lessonbench.site:8443` 登录/SSE/上传/课堂/周计划、真实下载保存对话框与中文文件名/大文件/取消、macOS TCC 麦克风弹窗、Windows 原生标题栏/系统菜单/托盘/通知/自动更新安装、外链真正打开系统浏览器、Win7 legacy 回退提示、打包后 updater feed/镜像切换。
+
+### 已知未做 / 降级项（P0 范围外）
+
+- P0 不提供 `window.cowDesktop` 桥接（无壳通知点击唤起会话、托盘未读红点、web 内更新横幅、web 设置页调壳）；这些按方案留到 P1。
+- web 模式没有桌面专属的 PNG 导出、区域截图、本地路径 `openPath/revealPath`、首次引导向导；PNG 导出在 web 仍缺，先用 PDF/浏览器打印替代。
+- 没有注册深链接 / 全局快捷键 / 防休眠；CSP 未注入（留 P1 Report-Only）；下载无壳内进度条（用原生保存对话框）。
+- web 模式的原生菜单/托盘文案仍为英文硬编码（延续现有壳）；mac 未签名仍只能手动下 dmg，未在真机验证自动更新安装。
+- 版本号未在本分支改动，发 2.5.17 试点包时由 `scripts/release_desktop.py --stamp-version` / CI 升级。

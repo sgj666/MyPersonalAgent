@@ -18,12 +18,20 @@ export type UpdateStatus =
   // to auto-open the panel: automatic checks stay silent (dot only) once a
   // version was dismissed; a manual check always re-opens.
   | { state: 'available'; version: string; notes?: string; userInitiated?: boolean }
-  | { state: 'not-available' }
+  | { state: 'not-available'; userInitiated?: boolean }
   | { state: 'downloading'; percent: number }
   | { state: 'downloaded'; version: string }
-  | { state: 'error'; message: string }
+  | { state: 'error'; message: string; userInitiated?: boolean }
 
 let getWindow: () => BrowserWindow | null = () => null
+
+// Optional shell-side listener (used by web mode where the bundled React
+// renderer is not loaded, so update-status events would otherwise vanish).
+let statusListener: ((status: UpdateStatus) => void) | null = null
+
+export function setUpdateStatusListener(fn: ((status: UpdateStatus) => void) | null): void {
+  statusListener = fn
+}
 
 // Legacy Windows (7/8/8.1) runs the separate Electron-22 build, which must
 // update to OTHER legacy builds — never the standard build (Electron 33 won't
@@ -272,6 +280,7 @@ function safeStringify(v: unknown): string {
 
 function send(status: UpdateStatus) {
   getWindow()?.webContents.send('update-status', status)
+  statusListener?.(status)
 }
 
 export function initUpdater(windowGetter: () => BrowserWindow | null): void {
@@ -340,7 +349,7 @@ export function initUpdater(windowGetter: () => BrowserWindow | null): void {
     log(`update-not-available: current=${app.getVersion()} remote=${info?.version ?? '<unknown>'} -> up to date`)
     // The feed answered (404/mismatch counts as "answered" too), so keep it.
     saveFeedIndex()
-    send({ state: 'not-available' })
+    send({ state: 'not-available', userInitiated: userInitiatedCheck })
   })
   autoUpdater.on('download-progress', (p) => {
     log(`download-progress: ${Math.round(p.percent)}% (${p.transferred}/${p.total} bytes, ${Math.round(p.bytesPerSecond / 1024)} KB/s)`)
@@ -353,7 +362,7 @@ export function initUpdater(windowGetter: () => BrowserWindow | null): void {
   autoUpdater.on('error', (err) => {
     const message = err == null ? 'unknown' : err.message || String(err)
     log(`error: ${message}`, err instanceof Error && err.stack ? err.stack : '')
-    send({ state: 'error', message })
+    send({ state: 'error', message, userInitiated: userInitiatedCheck })
   })
 }
 
@@ -374,7 +383,7 @@ export function checkForUpdates(userInitiated = false): void {
     // Manual "check for update" on a build with no feed: answer honestly
     // (up to date) instead of leaving the menu spinning on a dead request.
     log('checkForUpdates: updates disabled by app-config, replying not-available')
-    send({ state: 'not-available' })
+    send({ state: 'not-available', userInitiated: userInitiatedCheck })
     return
   }
   if (!app.isPackaged) {
@@ -388,7 +397,7 @@ export function checkForUpdates(userInitiated = false): void {
       return
     }
     log('checkForUpdates: not packaged, replying not-available')
-    send({ state: 'not-available' })
+    send({ state: 'not-available', userInitiated: userInitiatedCheck })
     return
   }
   candidatesTried = 0
@@ -409,7 +418,7 @@ function requestCheck(): void {
       return
     }
     log('checkForUpdates: no candidate feed left')
-    send({ state: 'error', message })
+    send({ state: 'error', message, userInitiated: userInitiatedCheck })
   })
 }
 

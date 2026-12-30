@@ -69,8 +69,9 @@ export interface ElectronAPI {
   /** Byte counter while a save is streaming; total is 0 when unknown. */
   onSaveProgress?: (callback: (data: { written: number; total: number }) => void) => () => void
   /** Local (bundled Python backend) or a CowAgent server elsewhere. */
-  getServerConfig?: () => Promise<{ mode: 'local' | 'remote'; url: string }>
-  setServerConfig?: (config: { mode?: 'local' | 'remote'; url?: string }) => Promise<{ mode: 'local' | 'remote'; url: string }>
+  getServerConfig?: () => Promise<{ mode: 'local' | 'remote' | 'web'; url: string }>
+  setServerConfig?: (config: { mode?: 'local' | 'remote' | 'web'; url?: string }) => Promise<{ mode: 'local' | 'remote' | 'web'; url: string }>
+  isWebModeSupported?: () => Promise<boolean>
   selectDirectory: () => Promise<string | null>
   selectFile: (filters?: { name: string; extensions: string[] }[]) => Promise<string | null>
   /** Open a local file with the OS default app. Resolves to '' on success. */

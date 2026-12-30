@@ -6,18 +6,47 @@ const isMac = process.platform === 'darwin'
 const SKILL_HUB_URL = 'https://skills.cowagent.ai/'
 const DEFAULT_DOCS_URL = 'https://docs.cowagent.ai'
 
+export interface AppMenuActions {
+  isWebMode: () => boolean
+  openWebRoute: (route: string) => void
+  reloadWeb: () => void
+  openServerSettings: () => void
+  switchToLocal: () => void
+  checkForUpdates: () => void
+  openLogFolder: () => void
+  showWindow: () => void
+  hideWindow: () => void
+}
+
 // Send a menu-triggered action to the renderer (e.g. new chat, open settings).
 function emit(win: BrowserWindow | null, action: string) {
   win?.webContents.send('menu-action', action)
+}
+
+function isWeb(actions?: AppMenuActions): boolean {
+  return actions?.isWebMode() === true
+}
+
+function runRouteOrEmit(
+  win: () => BrowserWindow | null,
+  actions: AppMenuActions | undefined,
+  action: string,
+  webRoute: string,
+) {
+  if (isWeb(actions)) actions!.openWebRoute(webRoute)
+  else emit(win(), action)
 }
 
 /**
  * Build a minimal, purpose-built application menu. We intentionally drop most of
  * Electron's verbose defaults and keep only items that are actually useful for
  * this app, plus the shortcuts users expect (New Chat, Settings, Reload, etc).
+ * In web mode the same actions navigate the remote web console instead of
+ * sending IPC to the bundled React renderer.
  */
-export function buildAppMenu(getWindow: () => BrowserWindow | null) {
+export function buildAppMenu(getWindow: () => BrowserWindow | null, actions?: AppMenuActions) {
   const win = () => getWindow()
+  const web = isWeb(actions)
 
   const appMenu: MenuItemConstructorOptions[] = isMac
     ? [
@@ -26,7 +55,17 @@ export function buildAppMenu(getWindow: () => BrowserWindow | null) {
           submenu: [
             { role: 'about' },
             { type: 'separator' },
-            { label: 'Settings…', accelerator: 'Cmd+,', click: () => emit(win(), 'open-settings') },
+            {
+              label: 'Settings…',
+              accelerator: 'Cmd+,',
+              click: () => runRouteOrEmit(win, actions, 'open-settings', '/settings'),
+            },
+            ...(actions
+              ? ([
+                  { label: 'Server Settings…', click: () => actions.openServerSettings() },
+                  ...(web ? [{ label: 'Switch to Local Interface', click: () => actions.switchToLocal() }] : []),
+                ] as MenuItemConstructorOptions[])
+              : []),
             { type: 'separator' },
             { role: 'hide' },
             { role: 'hideOthers' },
@@ -41,10 +80,27 @@ export function buildAppMenu(getWindow: () => BrowserWindow | null) {
   const fileMenu: MenuItemConstructorOptions = {
     label: 'File',
     submenu: [
-      { label: 'New Chat', accelerator: 'CmdOrCtrl+N', click: () => emit(win(), 'new-chat') },
+      {
+        label: 'New Chat',
+        accelerator: 'CmdOrCtrl+N',
+        click: () => runRouteOrEmit(win, actions, 'new-chat', '/'),
+      },
+      ...(web && actions
+        ? ([{ label: 'Home', click: () => actions.openWebRoute('/home') }] as MenuItemConstructorOptions[])
+        : []),
       ...(!isMac
         ? ([
-            { label: 'Settings', accelerator: 'Ctrl+,', click: () => emit(win(), 'open-settings') },
+            {
+              label: 'Settings',
+              accelerator: 'Ctrl+,',
+              click: () => runRouteOrEmit(win, actions, 'open-settings', '/settings'),
+            },
+            ...(actions
+              ? ([
+                  { label: 'Server Settings…', click: () => actions.openServerSettings() },
+                  ...(web ? [{ label: 'Switch to Local Interface', click: () => actions.switchToLocal() }] : []),
+                ] as MenuItemConstructorOptions[])
+              : []),
             { type: 'separator' },
             { role: 'quit' },
           ] as MenuItemConstructorOptions[])
@@ -65,10 +121,15 @@ export function buildAppMenu(getWindow: () => BrowserWindow | null) {
     ],
   }
 
+  const reloadItem: MenuItemConstructorOptions =
+    web && actions
+      ? { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => actions.reloadWeb() }
+      : { role: 'reload' }
+
   const viewMenu: MenuItemConstructorOptions = {
     label: 'View',
     submenu: [
-      { role: 'reload' },
+      reloadItem,
       { role: 'toggleDevTools' },
       { type: 'separator' },
       { role: 'resetZoom' },
@@ -82,6 +143,13 @@ export function buildAppMenu(getWindow: () => BrowserWindow | null) {
   const windowMenu: MenuItemConstructorOptions = {
     label: 'Window',
     submenu: [
+      ...(web && actions
+        ? ([
+            { label: 'Show Window', click: () => actions.showWindow() },
+            { label: 'Hide to Tray', click: () => actions.hideWindow() },
+            { type: 'separator' },
+          ] as MenuItemConstructorOptions[])
+        : []),
       { role: 'minimize' },
       ...(isMac ? ([{ role: 'zoom' }] as MenuItemConstructorOptions[]) : []),
       { type: 'separator' },
@@ -101,7 +169,16 @@ export function buildAppMenu(getWindow: () => BrowserWindow | null) {
   const helpMenu: MenuItemConstructorOptions = {
     label: 'Help',
     submenu: [
-      { label: 'View Logs', click: () => emit(win(), 'view-logs') },
+      {
+        label: 'View Logs',
+        click: () => runRouteOrEmit(win, actions, 'view-logs', '/logs'),
+      },
+      ...(actions
+        ? ([
+            { label: 'Open Log Folder', click: () => actions.openLogFolder() },
+            { label: 'Check for Updates…', click: () => actions.checkForUpdates() },
+          ] as MenuItemConstructorOptions[])
+        : []),
       ...(linkItems.length ? [{ type: 'separator' } as MenuItemConstructorOptions, ...linkItems] : []),
     ],
   }

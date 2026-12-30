@@ -56,8 +56,9 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
 
   // Local vs remote backend. Saved through the shell (it decides whether to
   // spawn the bundled Python backend), so it is not part of config.json.
-  const [serverMode, setServerMode] = useState<'local' | 'remote'>('local')
+  const [serverMode, setServerMode] = useState<'local' | 'remote' | 'web'>('local')
   const [serverUrl, setServerUrl] = useState('')
+  const [webModeSupported, setWebModeSupported] = useState(true)
   // SaveRow prints the status as text, so this holds copy rather than a code.
   const [serverStatus, setServerStatus] = useState('')
 
@@ -103,6 +104,10 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
         setServerMode(cfg.mode)
         setServerUrl(cfg.url)
       })
+      .catch(() => {})
+    window.electronAPI
+      ?.isWebModeSupported?.()
+      .then((ok) => setWebModeSupported(ok !== false))
       .catch(() => {})
   }, [])
 
@@ -820,22 +825,29 @@ const BasicSettings: React.FC<BasicSettingsProps> = ({
               options={[
                 { value: 'local', label: t('config_server_local') },
                 { value: 'remote', label: t('config_server_remote') },
+                ...(webModeSupported ? [{ value: 'web', label: t('config_server_web') }] : []),
               ]}
               onChange={(v) => {
-                setServerMode(v as 'local' | 'remote')
+                setServerMode(v as 'local' | 'remote' | 'web')
                 setServerStatus('')
               }}
             />
           </Field>
-          {serverMode === 'remote' && (
-            <Field label={t('config_server_url')} hint={t('config_server_url_hint')}>
+          {serverMode === 'web' && (
+            <p className="text-xs text-content-tertiary">{t('config_server_web_hint')}</p>
+          )}
+          {(serverMode === 'remote' || serverMode === 'web') && (
+            <Field
+              label={t('config_server_url')}
+              hint={serverMode === 'web' ? t('config_server_web_hint') : t('config_server_url_hint')}
+            >
               <TextInput
                 value={serverUrl}
                 onChange={(e) => {
                   setServerUrl(e.target.value)
                   setServerStatus('')
                 }}
-                placeholder="http://1.2.3.4:9899"
+                placeholder={serverMode === 'web' ? 'https://lessonbench.site:8443' : 'http://1.2.3.4:9899'}
               />
             </Field>
           )}
