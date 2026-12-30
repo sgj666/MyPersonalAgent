@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>青禾 · 服务器设置</title>
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: #f5f7f5; color: #1f2a24;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 14px;
+    }
+    .wrap { max-width: 600px; margin: 0 auto; padding: 26px 26px 30px; }
+    h1 { font-size: 20px; margin: 0 0 6px; }
+    .sub { color: #6c7d73; font-size: 13px; margin: 0 0 20px; }
+    .card { background: #fff; border-radius: 14px; box-shadow: 0 8px 28px rgba(18, 48, 32, .08); padding: 20px; }
+    label.field { display: block; margin-bottom: 16px; }
+    .field-title { display: block; font-weight: 600; margin-bottom: 6px; }
+    select, input[type="text"] {
+      width: 100%; padding: 9px 11px; border: 1px solid #cfdbd3; border-radius: 8px;
+      font-size: 14px; background: #fff; color: #1f2a24;
+    }
+    select:disabled, input:disabled { background: #f1f4f2; color: #8a9a91; }
+    .hint { font-size: 12px; color: #7a8a81; line-height: 1.6; margin-top: 6px; }
+    .notice {
+      display: none; margin-bottom: 16px; padding: 10px 12px; border-radius: 8px;
+      background: #fff6e5; border: 1px solid #f0d49a; color: #7a5311; font-size: 13px; line-height: 1.5;
+    }
+    .notice.show { display: block; }
+    .error { color: #b42318; font-size: 13px; min-height: 20px; margin: 2px 0 8px; }
+    .status { color: #2f7d55; font-size: 13px; min-height: 20px; margin: 2px 0 8px; }
+    .actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 8px; }
+    button {
+      padding: 9px 16px; border-radius: 8px; border: 1px solid #d5e0d9; background: #fff;
+      color: #294235; font-size: 14px; cursor: pointer;
+    }
+    button.primary { background: #2f7d55; border-color: #2f7d55; color: #fff; }
+    button:disabled { opacity: .6; cursor: default; }
+    .link-btn { background: none; border: none; color: #3d7a5b; padding: 0; font-size: 12px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>服务器设置</h1>
+    <p class="sub">决定青禾桌面端启动后加载哪个界面。修改保存后会立即切换（窗口会重新加载）。</p>
+    <div class="card">
+      <div class="notice" id="legacyNotice">当前系统（Windows 7/8）不支持网页版界面，已禁用该选项；请继续使用本地模式或旧版远端模式。</div>
+      <label class="field">
+        <span class="field-title">连接方式</span>
+        <select id="mode">
+          <option value="local">本地模式（内置后端）</option>
+          <option value="remote">远端服务器（旧桌面界面）</option>
+          <option value="web">网页版界面（试点）</option>
+        </select>
+      </label>
+      <label class="field" id="urlField">
+        <span class="field-title">服务器地址</span>
+        <input type="text" id="url" placeholder="https://lessonbench.site:8443" autocomplete="off" spellcheck="false">
+        <div class="hint" id="urlHint"></div>
+      </label>
+      <div class="error" id="error"></div>
+      <div class="status" id="status"></div>
+      <div class="actions">
+        <button type="button" id="openLogs">打开日志文件夹</button>
+        <button type="button" id="cancel">取消</button>
+        <button type="button" class="primary" id="save">保存并切换</button>
+      </div>
+    </div>
+  </div>
+  <script>
+    (function () {
+      var modeEl = document.getElementById('mode');
+      var urlEl = document.getElementById('url');
+      var urlField = document.getElementById('urlField');
+      var hintEl = document.getElementById('urlHint');
+      var errorEl = document.getElementById('error');
+      var statusEl = document.getElementById('status');
+      var saveEl = document.getElementById('save');
+      var legacyNotice = document.getElementById('legacyNotice');
+      var defaultWebUrl = 'https://lessonbench.site:8443';
+
+      function render() {
+        var mode = modeEl.value;
+        urlField.style.display = mode === 'local' ? 'none' : '';
+        if (mode === 'web') {
+          urlEl.placeholder = defaultWebUrl;
+          hintEl.textContent = '试点：加载网页版界面，服务端更新即时同步。支持 https://，或本机调试地址 http://localhost / http://127.0.0.1。留空使用默认 ' + defaultWebUrl + '。';
+        } else if (mode === 'remote') {
+          urlEl.placeholder = 'http://1.2.3.4:9899';
+          hintEl.textContent = '旧桌面界面连接远端接口，需要 http:// 或 https:// 地址和端口。';
+        }
+      }
+
+      modeEl.addEventListener('change', function () { errorEl.textContent = ''; statusEl.textContent = ''; render(); });
+      document.getElementById('cancel').addEventListener('click', function () { window.close(); });
+      document.getElementById('openLogs').addEventListener('click', function () {
+        if (window.cowShell && window.cowShell.openLogFolder) window.cowShell.openLogFolder();
+      });
+
+      Promise.all([
+        window.cowShell.getServerConfig(),
+        window.cowShell.isWebModeSupported(),
+        window.cowShell.getDefaultWebUrl ? window.cowShell.getDefaultWebUrl() : Promise.resolve(defaultWebUrl)
+      ]).then(function (res) {
+        var cfg = res[0] || { mode: 'local', url: '' };
+        var supported = res[1] !== false;
+        defaultWebUrl = res[2] || defaultWebUrl;
+        if (!supported) {
+          var webOpt = modeEl.querySelector('option[value="web"]');
+          if (webOpt) webOpt.disabled = true;
+          legacyNotice.classList.add('show');
+        }
+        modeEl.value = cfg.mode || 'local';
+        urlEl.value = cfg.url || '';
+        if (cfg.mode === 'web' && !urlEl.value) urlEl.value = defaultWebUrl;
+        render();
+      }).catch(function (err) {
+        errorEl.textContent = '读取设置失败：' + (err && err.message ? err.message : err);
+      });
+
+      saveEl.addEventListener('click', function () {
+        errorEl.textContent = '';
+        statusEl.textContent = '';
+        var mode = modeEl.value;
+        var url = urlEl.value.trim();
+        if (mode === 'web' && !url) url = defaultWebUrl;
+        saveEl.disabled = true;
+        window.cowShell.setServerConfig({ mode: mode, url: url }).then(function () {
+          statusEl.textContent = '已保存，正在切换界面…';
+          setTimeout(function () { window.close(); }, 900);
+        }).catch(function (err) {
+          saveEl.disabled = false;
+          errorEl.textContent = '保存失败：' + (err && err.message ? err.message : err);
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

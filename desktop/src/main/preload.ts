@@ -27,9 +27,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   getLanAddresses: () => ipcRenderer.invoke('get-lan-addresses') as Promise<string[]>,
   restartBackend: () => ipcRenderer.invoke('restart-backend'),
-  getServerConfig: () => ipcRenderer.invoke('get-server-config'),
-  setServerConfig: (config: { mode?: 'local' | 'remote'; url?: string }) =>
+  getServerConfig: () => ipcRenderer.invoke('get-server-config') as Promise<{ mode: 'local' | 'remote' | 'web'; url: string }>,
+  setServerConfig: (config: { mode?: 'local' | 'remote' | 'web'; url?: string }) =>
     ipcRenderer.invoke('set-server-config', config),
+  isWebModeSupported: () => ipcRenderer.invoke('is-web-mode-supported') as Promise<boolean>,
   selectDirectory: () => ipcRenderer.invoke('select-directory'),
   // Save a URL the console can reach onto this computer (video download).
   saveFileFromUrl: (payload: { url: string; fileName?: string }) =>

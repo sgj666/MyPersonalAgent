@@ -1,19 +1,20 @@
 /**
- * Where the desktop shell gets its backend from.
+ * Where the desktop shell gets its interface from.
  *
- * `local` (the default) spawns the bundled Python backend, exactly as before.
- * `remote` talks to a CowAgent server over HTTP instead — either because the
- * user keeps one on a VPS, or because several machines should share one
- * workspace. The choice lives in `server.json` under `userData` rather than in
- * config.json: it decides *which* config.json is in play, so it cannot live
- * inside one.
+ * `local` (the default) spawns the bundled Python backend and loads the packed
+ * renderer, exactly as before. `remote` keeps the old desktop renderer but
+ * talks to a CowAgent server over HTTP instead. `web` (opt-in pilot) loads the
+ * server's web console directly in the main window. The choice lives in
+ * `server.json` under `userData` rather than in config.json: it decides *which*
+ * config.json is in play, so it cannot live inside one.
  */
 import * as fs from 'fs'
 import * as path from 'path'
 import * as electron from 'electron'
+import { DEFAULT_WEB_URL, isSecureWebUrl, normalizeServerUrl, type ServerMode } from './web-mode'
 
 export interface ServerConfig {
-  mode: 'local' | 'remote'
+  mode: ServerMode
   /** Base URL without a trailing slash, e.g. `http://1.2.3.4:9899`. */
   url: string
 }
@@ -22,19 +23,17 @@ function configPath(): string {
   return path.join(electron.app.getPath('userData'), 'server.json')
 }
 
-function normaliseUrl(raw: unknown): string {
-  const url = typeof raw === 'string' ? raw.trim().replace(/\/+$/, '') : ''
-  if (!url) return ''
-  if (!/^https?:\/\/[^\s/]+/i.test(url)) {
-    throw new Error('remote url must start with http:// or https://')
-  }
-  return url
-}
-
 export function getServerConfig(): ServerConfig {
   try {
     const raw = JSON.parse(fs.readFileSync(configPath(), 'utf8')) as Partial<ServerConfig> | null
-    const url = normaliseUrl(raw?.url)
+    const url = normalizeServerUrl(raw?.url)
+    if (raw?.mode === 'web') {
+      const webUrl = url || DEFAULT_WEB_URL
+      // A hand-edited insecure web URL silently falls back to the local UI
+      // rather than loading a non-secure page in the shell.
+      if (!isSecureWebUrl(webUrl)) return { mode: 'local', url }
+      return { mode: 'web', url: webUrl }
+    }
     // A remote mode with no address is not a mode: fall back to local rather
     // than leaving the app pointed at nothing.
     return raw?.mode === 'remote' && url ? { mode: 'remote', url } : { mode: 'local', url }
@@ -45,8 +44,15 @@ export function getServerConfig(): ServerConfig {
 
 export function setServerConfig(next: Partial<ServerConfig>): ServerConfig {
   const current = getServerConfig()
-  const mode = next?.mode === 'remote' || next?.mode === 'local' ? next.mode : current.mode
-  const url = 'url' in (next ?? {}) ? normaliseUrl(next?.url) : current.url
+  const mode =
+    next?.mode === 'web' || next?.mode === 'remote' || next?.mode === 'local' ? next.mode : current.mode
+  let url = 'url' in (next ?? {}) ? normalizeServerUrl(next?.url) : current.url
+  if (mode === 'web') {
+    if (!url) url = DEFAULT_WEB_URL
+    if (!isSecureWebUrl(url)) {
+      throw new Error('web mode requires an https:// address or localhost')
+    }
+  }
   if (mode === 'remote' && !url) throw new Error('a remote server needs an address')
   const merged: ServerConfig = { mode, url }
   const target = configPath()

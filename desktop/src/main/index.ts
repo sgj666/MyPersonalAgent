@@ -7,8 +7,25 @@ import { PythonBackend, BackendError } from './python-manager'
 import { getServerConfig, setServerConfig, ServerConfig } from './server-config'
 import { buildAppMenu } from './menu'
 import { createTray, destroyTray, getTray } from './tray'
-import { initUpdater, checkForUpdates, startDownload, quitAndInstall, setUpdateLanguage, setUpdateFeedQuery } from './updater'
+import { initUpdater, checkForUpdates, startDownload, quitAndInstall, setUpdateLanguage, setUpdateFeedQuery, setUpdateStatusListener } from './updater'
+import type { UpdateStatus } from './updater'
 import { setupThemeIPC, loadAppConfig } from './themes'
+import {
+  DEFAULT_WEB_URL,
+  buildFallbackUrl,
+  decideNavigation,
+  decideWindowOpen,
+  originOf,
+  permissionAllowed,
+  resolveLaunchMode,
+  sanitizeDownloadFilename,
+  shouldClearSession,
+  webRouteUrl,
+  normalizeServerUrl,
+  isLegacyWindows,
+  type LaunchDecision,
+  type ServerMode,
+} from './web-mode'
 import { setupHttpRelayIPC } from './http-relay'
 import { allowBackendFraming } from './frame-headers'
 import { exportImage, exportPdf } from './export'
@@ -181,6 +198,15 @@ let mainWindow: BrowserWindow | null = null
 let pythonBackend: PythonBackend | null = null
 // True once the user explicitly quits (menu/tray), so close-to-tray is bypassed.
 let isQuitting = false
+// Effective interface mode for this launch (web is opt-in; see web-mode.ts).
+let launchMode: ServerMode = 'local'
+let webServerUrl = ''
+let webFallbackActive = false
+let launchFallbackReason: LaunchDecision['fallbackReason']
+let settingsWindow: BrowserWindow | null = null
+let promptedInstallVersion: string | null = null
+let notifiedUpdateVersion: string | null = null
+const guardedWebContents = new WeakSet<Electron.WebContents>()
 
 const isDev = !app.isPackaged
 // Must match `server.port` in vite.config.ts. A single port, not a range:
@@ -254,6 +280,577 @@ function getIconPath(ext: string = 'png'): string | undefined {
 
 const isMac = process.platform === 'darwin'
 const isWin = process.platform === 'win32'
+
+// ---------------------------------------------------------------------------
+// Opt-in web mode (server console in the main window, P0 pilot)
+// ---------------------------------------------------------------------------
+
+function isWebMode(): boolean {
+  return launchMode === 'web'
+}
+
+function currentWebUrl(): string {
+  return webServerUrl || DEFAULT_WEB_URL
+}
+
+function webServerOrigin(): string {
+  return isWebMode() ? originOf(currentWebUrl()) : ''
+}
+
+function fallbackHtmlPath(): string {
+  return path.join(__dirname, '../../resources/web-fallback.html')
+}
+
+function settingsHtmlPath(): string {
+  return path.join(__dirname, '../../resources/web-settings.html')
+}
+
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    if (app.isReady()) createWindow()
+    return
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+function hideMainWindow() {
+  mainWindow?.hide()
+}
+
+function showMessageDialog(opts: Electron.MessageBoxOptions) {
+  const parent = mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() ? mainWindow : undefined
+  return parent ? dialog.showMessageBox(parent, opts) : dialog.showMessageBox(opts)
+}
+
+function showNativeNotification(title: string, body: string, onClick: () => void): boolean {
+  if (!Notification.isSupported()) return false
+  const iconOpt = getRuntimeAppIcon() || getIconPath('png')
+  const n = new Notification({
+    title,
+    body,
+    ...(iconOpt ? { icon: iconOpt } : {}),
+  })
+  n.on('click', onClick)
+  n.show()
+  return true
+}
+
+function describeNetworkError(err: unknown): string {
+  const e = err as { name?: string; message?: string; cause?: { code?: string; message?: string } }
+  if (e?.name === 'TimeoutError' || e?.name === 'AbortError') return isZhLocale() ? '连接超时' : 'connection timed out'
+  const code = e?.cause?.code
+  if (code) return `${e?.message || 'network error'} (${code})`
+  return e?.message || String(err)
+}
+
+function probeWithNode(healthUrl: string): Promise<{ ok: boolean; error?: string }> {
+  return new Promise((resolve) => {
+    try {
+      const url = new URL(healthUrl)
+      const client = url.protocol === 'https:' ? require('https') : http
+      const req = client.get(url, { timeout: 3000 }, (res: http.IncomingMessage) => {
+        res.resume()
+        if (!res.statusCode || res.statusCode >= 400) {
+          resolve({ ok: false, error: `HTTP ${res.statusCode}` })
+        } else {
+          resolve({ ok: true })
+        }
+      })
+      req.on('timeout', () => {
+        req.destroy()
+        resolve({ ok: false, error: isZhLocale() ? '连接超时' : 'connection timed out' })
+      })
+      req.on('error', (err: Error) => resolve({ ok: false, error: err.message }))
+    } catch (err) {
+      resolve({ ok: false, error: describeNetworkError(err) })
+    }
+  })
+}
+
+async function probeWebServer(baseUrl: string): Promise<{ ok: boolean; error?: string }> {
+  const base = (baseUrl || DEFAULT_WEB_URL).replace(/\/+$/, '')
+  const health = `${base}/api/health`
+  try {
+    type NetFetchResponse = {
+      ok: boolean
+      status: number
+      arrayBuffer?: () => Promise<ArrayBuffer>
+    }
+    const netFetch = (
+      net as unknown as {
+        fetch?: (url: string, init?: { signal?: AbortSignal; cache?: string }) => Promise<NetFetchResponse>
+      }
+    )?.fetch
+    if (typeof netFetch === 'function') {
+      // 3s is short enough that an unreachable server lands on the fallback
+      // page quickly instead of showing a blank window.
+      const res = await netFetch(health, { signal: AbortSignal.timeout(3000), cache: 'no-store' })
+      try {
+        await res.arrayBuffer?.()
+      } catch {
+        // body drain is best-effort
+      }
+      if (!res.ok) return { ok: false, error: `HTTP ${res.status}` }
+      return { ok: true }
+    }
+    return await probeWithNode(health)
+  } catch (err) {
+    return { ok: false, error: describeNetworkError(err) }
+  }
+}
+
+function showWebFallback(reason: string) {
+  if (!isWebMode() || !mainWindow || mainWindow.isDestroyed()) return
+  webFallbackActive = true
+  console.error(`[web-mode] showing fallback: origin=${originOf(currentWebUrl()) || '<none>'} reason=${reason}`)
+  const target = buildFallbackUrl(fallbackHtmlPath(), currentWebUrl(), reason)
+  void mainWindow.loadURL(target).catch((err) => {
+    console.error('[web-mode] fallback page failed to load:', err)
+  })
+  if (!launchedHidden()) {
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+  }
+}
+
+function isAbortError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err)
+  return /ERR_ABORTED|aborted/i.test(message)
+}
+
+async function loadWebConsole(route?: string) {
+  if (!isWebMode() || !mainWindow || mainWindow.isDestroyed()) return
+  const base = currentWebUrl()
+  console.log(`[web-mode] probing origin=${originOf(base) || '<none>'}`)
+  const probe = await probeWebServer(base)
+  if (!isWebMode() || !mainWindow || mainWindow.isDestroyed()) return
+  if (!probe.ok) {
+    showWebFallback(probe.error || (isZhLocale() ? '无法连接服务器' : 'connection failed'))
+    return
+  }
+  webFallbackActive = false
+  const target = route ? webRouteUrl(base, route) : base
+  console.log(`[web-mode] loading origin=${originOf(target) || '<none>'}`)
+  void mainWindow.loadURL(target).catch((err) => {
+    if (isAbortError(err)) return
+    const message = err instanceof Error ? err.message : String(err)
+    console.warn(`[web-mode] loadURL rejected: ${message}`)
+    if (!webFallbackActive) showWebFallback(message)
+  })
+}
+
+function openWebRoute(route: string) {
+  if (!isWebMode() || !mainWindow || mainWindow.isDestroyed()) return
+  if (webFallbackActive) {
+    void loadWebConsole(route)
+    return
+  }
+  const target = webRouteUrl(currentWebUrl(), route)
+  console.log(`[web-mode] navigate route=${route}`)
+  void mainWindow.loadURL(target).catch((err) => {
+    if (isAbortError(err)) return
+    const message = err instanceof Error ? err.message : String(err)
+    console.warn(`[web-mode] route load failed: ${message}`)
+    if (!webFallbackActive) showWebFallback(message)
+  })
+}
+
+function reloadWeb() {
+  if (!isWebMode() || !mainWindow || mainWindow.isDestroyed()) return
+  if (webFallbackActive) {
+    void loadWebConsole()
+    return
+  }
+  mainWindow.webContents.reload()
+}
+
+function installUpdateNow() {
+  // Let the window actually close so the app can fully quit — otherwise the
+  // close-to-tray handler preventDefault()s it, the process stays alive, and
+  // Squirrel.Mac can't swap the app bundle (the update silently no-ops and
+  // relaunching still shows the old version).
+  isQuitting = true
+  // Kill the backend SYNCHRONOUSLY before handing off to the installer (win
+  // NSIS silent updater would otherwise hit locked backend files).
+  try {
+    pythonBackend?.stopSync()
+  } catch {
+    // ignore — proceed with the install regardless
+  }
+  quitAndInstall()
+}
+
+function promptInstallUpdate(version: string) {
+  const zh = isZhLocale()
+  const opts: Electron.MessageBoxOptions = {
+    type: 'info',
+    title: app.name,
+    message: zh ? `新版本 v${version} 已下载完成` : `Update v${version} downloaded`,
+    detail: zh
+      ? '点击「重启安装」立即退出并安装更新；选择「稍后」会在下次退出时自动安装。'
+      : 'Choose Restart and Install to quit and install now; Later installs on next quit.',
+    buttons: [zh ? '重启安装' : 'Restart and Install', zh ? '稍后' : 'Later'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  }
+  void showMessageDialog(opts)
+    .then(({ response }) => {
+      if (response === 0) installUpdateNow()
+    })
+    .catch(() => {})
+}
+
+function handleWebUpdateStatus(status: UpdateStatus) {
+  if (!isWebMode()) return
+  const zh = isZhLocale()
+  switch (status.state) {
+    case 'available': {
+      const version = status.version
+      if (status.userInitiated) {
+        const opts: Electron.MessageBoxOptions = {
+          type: 'info',
+          title: app.name,
+          message: zh ? `发现新版本 v${version}` : `New version v${version} available`,
+          detail: zh
+            ? '是否现在下载更新？（下载完成后会提示重启安装）'
+            : 'Download the update now? You will be asked to restart and install after it downloads.',
+          buttons: [zh ? '下载更新' : 'Download', zh ? '稍后' : 'Later'],
+          defaultId: 0,
+          cancelId: 1,
+          noLink: true,
+        }
+        void showMessageDialog(opts)
+          .then(({ response }) => {
+            if (response === 0) startDownload()
+          })
+          .catch(() => {})
+        return
+      }
+      if (notifiedUpdateVersion === version) return
+      notifiedUpdateVersion = version
+      const shown = showNativeNotification(
+        zh ? `${app.name} 有新版本 v${version}` : `${app.name} update v${version} available`,
+        zh ? '点击下载更新；也可在菜单「帮助 → 检查更新」中查看' : 'Click to download. You can also use Help → Check for Updates.',
+        () => startDownload(),
+      )
+      if (!shown) console.warn(`[update] web mode: new version ${version} available`)
+      return
+    }
+    case 'downloaded': {
+      if (promptedInstallVersion === status.version) return
+      promptedInstallVersion = status.version
+      promptInstallUpdate(status.version)
+      return
+    }
+    case 'not-available':
+      if (status.userInitiated) {
+        void showMessageDialog({
+          type: 'info',
+          title: app.name,
+          message: zh ? '当前已是最新版本' : 'You are up to date',
+          detail: `v${app.getVersion()}`,
+          buttons: [zh ? '知道了' : 'OK'],
+          noLink: true,
+        }).catch(() => {})
+      }
+      return
+    case 'error':
+      if (status.userInitiated) {
+        void showMessageDialog({
+          type: 'error',
+          title: app.name,
+          message: zh ? '检查更新失败' : 'Update check failed',
+          detail: status.message,
+          buttons: [zh ? '知道了' : 'OK'],
+          noLink: true,
+        }).catch(() => {})
+      } else {
+        console.warn(`[update] web mode update check error: ${status.message}`)
+      }
+      return
+    default:
+      return
+  }
+}
+
+function showLaunchFallbackNotice() {
+  if (!launchFallbackReason) return
+  const zh = isZhLocale()
+  const legacy = launchFallbackReason === 'legacy-windows'
+  const message = legacy
+    ? zh
+      ? '当前系统不支持网页版界面，已自动切回本地界面。'
+      : 'The web console is not supported on this Windows version; using the local interface.'
+    : zh
+      ? '网页版界面地址不安全，已切回本地界面。'
+      : 'The web console address is not secure; using the local interface.'
+  const detail = legacy
+    ? zh
+      ? '网页版界面试点仅支持 Windows 10/11 与 macOS。'
+      : 'The web console pilot supports Windows 10/11 and macOS only.'
+    : zh
+      ? '网页版界面需要 https:// 或本机地址（localhost / 127.0.0.1）。请在「服务器设置」里修改。'
+      : 'Web mode requires an https:// address or localhost. Change it in Server Settings.'
+  void dialog
+    .showMessageBox({
+      type: 'warning',
+      title: app.name,
+      message,
+      detail,
+      buttons: [zh ? '知道了' : 'OK'],
+      noLink: true,
+    })
+    .catch(() => {})
+}
+
+function fallbackActionFor(targetUrl: string): string | null {
+  if (!webFallbackActive || !mainWindow || mainWindow.isDestroyed()) return null
+  try {
+    const target = new URL(targetUrl)
+    const current = new URL(mainWindow.webContents.getURL())
+    if (target.protocol !== 'file:' || current.protocol !== 'file:') return null
+    if (target.pathname !== current.pathname) return null
+    return target.searchParams.get('action') || ''
+  } catch {
+    return null
+  }
+}
+
+async function handleFallbackAction(action: string) {
+  switch (action) {
+    case 'retry':
+      await loadWebConsole()
+      break
+    case 'settings':
+      openSettingsWindow()
+      break
+    case 'local':
+      await switchToLocalMode()
+      break
+    case 'logs':
+      void shell.openPath(COW_DATA_DIR).catch(() => {})
+      break
+    default:
+      break
+  }
+}
+
+function handleWebNavigation(contents: Electron.WebContents, event: Electron.Event, targetUrl: string) {
+  if (contents === mainWindow?.webContents) {
+    const action = fallbackActionFor(targetUrl)
+    if (action !== null) {
+      // Fallback page buttons are ?action=... links handled by the shell.
+      event.preventDefault()
+      if (action) void handleFallbackAction(action)
+      return
+    }
+  }
+  const decision = decideNavigation(targetUrl, currentWebUrl())
+  if (decision === 'allow') return
+  event.preventDefault()
+  if (decision === 'external') {
+    console.log(`[web-mode] external navigation -> browser: ${originOf(targetUrl) || targetUrl.slice(0, 120)}`)
+    void shell.openExternal(targetUrl).catch((err) => console.error('[web-mode] openExternal failed:', err))
+  } else {
+    console.warn(`[web-mode] blocked navigation: ${targetUrl.slice(0, 160)}`)
+  }
+}
+
+function attachWebNavigationGuards(contents: Electron.WebContents) {
+  if (guardedWebContents.has(contents)) return
+  guardedWebContents.add(contents)
+
+  contents.setWindowOpenHandler(({ url }) => {
+    const decision = decideWindowOpen(url, currentWebUrl())
+    if (decision === 'internal') {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 1180,
+          height: 800,
+          minWidth: 700,
+          minHeight: 500,
+          frame: true,
+          backgroundColor: '#ffffff',
+          autoHideMenuBar: true,
+          webPreferences: {
+            // Child windows share the login session but never the old preload.
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: true,
+          },
+        },
+      }
+    }
+    if (decision === 'external') {
+      console.log(`[web-mode] popup external -> browser: ${originOf(url) || url.slice(0, 120)}`)
+      void shell.openExternal(url).catch((err) => console.error('[web-mode] openExternal failed:', err))
+    } else {
+      console.warn(`[web-mode] blocked window.open: ${url.slice(0, 160)}`)
+    }
+    return { action: 'deny' }
+  })
+
+  contents.on('will-navigate', (event, url) => handleWebNavigation(contents, event, url))
+  contents.on('will-redirect', (event, url) => handleWebNavigation(contents, event, url))
+  contents.on('will-attach-webview', (event) => {
+    event.preventDefault()
+    console.warn('[web-mode] blocked webview attachment')
+  })
+}
+
+async function clearSessionForSwitch() {
+  try {
+    await session.defaultSession.clearStorageData({
+      storages: ['cookies', 'cachestorage', 'serviceworkers', 'indexdb', 'websql'],
+    })
+    await session.defaultSession.clearCache()
+    console.log('[mode] cleared cookie/session storage for server switch')
+  } catch (err) {
+    console.warn('[mode] clear session failed:', err)
+  }
+}
+
+function recreateMainWindow() {
+  saveWindowState()
+  const old = mainWindow
+  mainWindow = null
+  if (old && !old.isDestroyed()) {
+    // destroy() bypasses the close-to-tray handler and leaves no stale window.
+    old.destroy()
+  }
+  createWindow()
+}
+
+async function applyServerConfigSwitch(prev: ServerConfig, saved: ServerConfig) {
+  const decision = resolveLaunchMode(saved, { platform: process.platform, osRelease: os.release() })
+  if (shouldClearSession(prev, saved)) {
+    await clearSessionForSwitch()
+  }
+  launchMode = decision.mode
+  webServerUrl = decision.requestedMode === 'web' ? decision.url : ''
+  launchFallbackReason = decision.fallbackReason
+  webFallbackActive = false
+  console.log(
+    `[mode] switched mode=${launchMode} origin=${originOf(decision.url) || '<none>'}${launchFallbackReason ? ` fallback=${launchFallbackReason}` : ''}`,
+  )
+  try {
+    pythonBackend?.stopSync()
+  } catch {
+    // ignore teardown hiccups
+  }
+  pythonBackend = null
+  recreateMainWindow()
+  refreshAppMenu()
+  if (launchMode !== 'web') {
+    await startBackend()
+  } else if (launchFallbackReason) {
+    showLaunchFallbackNotice()
+  }
+}
+
+function switchServerConfig(next: Partial<ServerConfig>): ServerConfig {
+  const prev = getServerConfig()
+  const saved = setServerConfig(next)
+  // Delay so the caller's IPC promise resolves before its window is replaced.
+  setTimeout(() => {
+    void applyServerConfigSwitch(prev, saved)
+  }, 250)
+  return saved
+}
+
+async function switchToLocalMode() {
+  try {
+    if (launchMode === 'local') return
+    const prev = getServerConfig()
+    const saved = setServerConfig({ mode: 'local' })
+    await applyServerConfigSwitch(prev, saved)
+  } catch (err) {
+    console.error('[mode] switch to local failed:', err)
+  }
+}
+
+function openSettingsWindow() {
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    settingsWindow.show()
+    settingsWindow.focus()
+    return
+  }
+  settingsWindow = new BrowserWindow({
+    width: 640,
+    height: 540,
+    minWidth: 540,
+    minHeight: 460,
+    title: isZhLocale() ? '青禾 · 服务器设置' : 'Qinghe · Server Settings',
+    backgroundColor: '#f5f7f5',
+    icon: getIconPath(),
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'settings-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  })
+  settingsWindow.setMenuBarVisibility(false)
+  settingsWindow.once('ready-to-show', () => settingsWindow?.show())
+  settingsWindow.on('closed', () => {
+    settingsWindow = null
+  })
+  void settingsWindow.loadFile(settingsHtmlPath())
+}
+
+function refreshAppMenu() {
+  buildAppMenu(() => mainWindow, {
+    isWebMode: () => isWebMode(),
+    openWebRoute: (route) => openWebRoute(route),
+    reloadWeb: () => reloadWeb(),
+    openServerSettings: () => openSettingsWindow(),
+    switchToLocal: () => void switchToLocalMode(),
+    checkForUpdates: () => checkForUpdates(true),
+    openLogFolder: () => {
+      void shell.openPath(COW_DATA_DIR).catch(() => {})
+    },
+    showWindow: () => showMainWindow(),
+    hideWindow: () => hideMainWindow(),
+  })
+}
+
+function resolveRequestedServerConfig(): ServerConfig {
+  const saved = getServerConfig()
+  const override = process.env.COW_DESKTOP_WEB_URL?.trim()
+  if (override) {
+    try {
+      const url = normalizeServerUrl(override)
+      if (url) return { mode: 'web', url }
+    } catch (err) {
+      console.warn('[web-mode] ignoring invalid COW_DESKTOP_WEB_URL:', (err as Error).message)
+    }
+  }
+  return saved
+}
+
+function resolveAndApplyLaunchConfig(config?: ServerConfig): LaunchDecision {
+  const cfg = config ?? resolveRequestedServerConfig()
+  const decision = resolveLaunchMode(cfg, { platform: process.platform, osRelease: os.release() })
+  launchMode = decision.mode
+  webServerUrl = decision.requestedMode === 'web' ? decision.url : ''
+  launchFallbackReason = decision.fallbackReason
+  webFallbackActive = false
+  if (decision.mode === 'web') {
+    console.log(`[mode] mode=web origin=${originOf(decision.url) || '<none>'}`)
+  } else if (decision.fallbackReason) {
+    console.warn(
+      `[mode] requested=${decision.requestedMode} fallback=${decision.mode} reason=${decision.fallbackReason} origin=${originOf(decision.url) || '<none>'}`,
+    )
+  } else {
+    console.log(`[mode] mode=${decision.mode}${decision.mode === 'remote' ? ` origin=${originOf(decision.url) || '<none>'}` : ''}`)
+  }
+  return decision
+}
 
 // Persisted window bounds
 const windowStateFile = () => path.join(app.getPath('userData'), 'window-state.json')
@@ -613,8 +1210,39 @@ async function copyImageFromUrl(srcURL: string): Promise<void> {
   }
 }
 
+function attachWebWindowEvents(win: BrowserWindow) {
+  win.webContents.on('console-message', (_e, level, message, line, sourceId) => {
+    console.log(`[web-renderer:${level}] ${message} (${sourceId}:${line})`)
+  })
+  win.webContents.on('did-finish-load', () => {
+    const loaded = win.webContents.getURL()
+    if (launchMode === 'web' && loaded.startsWith('http')) {
+      // Note: don't clear webFallbackActive here — Chromium also fires this for
+      // the failed http navigation right after it hands us to the fallback page.
+      console.log(`[web-mode] page loaded origin=${originOf(loaded)}`)
+    }
+  })
+  win.webContents.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
+    console.error(`[web-mode] did-fail-load ${code} ${desc} ${url}`)
+    if (code === -3) return // ERR_ABORTED: superseded by another navigation
+    if (isMainFrame === false) return
+    if (webFallbackActive) return
+    if (url.startsWith('file:')) return
+    showWebFallback(`${desc} (${code})`)
+  })
+  win.webContents.on('render-process-gone', (_e, details) => {
+    console.error(`[web-mode] render-process-gone reason=${details.reason} exitCode=${details.exitCode}`)
+    if (details.reason === 'clean-exit') return
+    if (!webFallbackActive) showWebFallback(`渲染进程异常退出 (${details.reason})`)
+  })
+  win.webContents.on('unresponsive', () => {
+    console.warn('[web-mode] renderer unresponsive')
+  })
+}
+
 function createWindow() {
   const state = loadWindowState()
+  const web = isWebMode()
 
   mainWindow = new BrowserWindow({
     width: state.width,
@@ -623,24 +1251,44 @@ function createWindow() {
     y: state.y,
     minWidth: 900,
     minHeight: 600,
-    // macOS: native traffic lights inset into our custom titlebar.
-    // Windows: fully frameless; we render custom window controls in-app.
-    titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
-    trafficLightPosition: isMac ? { x: 14, y: 16 } : undefined,
-    frame: isMac ? undefined : false,
-    backgroundColor: '#0e0e10',
+    ...(web
+      ? {
+          // The remote web console has no custom titlebar/controls, so web
+          // mode must use the native OS frame (drag/close works on Windows).
+          frame: true,
+          titleBarStyle: 'default' as const,
+        }
+      : {
+          // macOS: native traffic lights inset into our custom titlebar.
+          // Windows: fully frameless; we render custom window controls in-app.
+          titleBarStyle: isMac ? ('hiddenInset' as const) : ('hidden' as const),
+          trafficLightPosition: isMac ? { x: 14, y: 16 } : undefined,
+          frame: isMac ? undefined : false,
+        }),
+    backgroundColor: web ? '#f6f7f9' : '#0e0e10',
     icon: getIconPath(),
     title: app.name,
     show: false,
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-    },
+    webPreferences: web
+      ? {
+          // Remote pages never get the old preload/IPC surface in P0.
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+        }
+      : {
+          preload: path.join(__dirname, 'preload.js'),
+          contextIsolation: true,
+          nodeIntegration: false,
+        },
   })
 
-  // The window title follows the app name, not the renderer's static <title>.
-  mainWindow.on('page-title-updated', (e) => e.preventDefault())
+  if (!web) {
+    // The window title follows the app name, not the renderer's static <title>.
+    // Web mode leaves the default enabled so the web console's unread count
+    // in document.title is reflected in the native titlebar.
+    mainWindow.on('page-title-updated', (e) => e.preventDefault())
+  }
   const persist = () => saveWindowState()
   mainWindow.on('resize', persist)
   mainWindow.on('move', persist)
@@ -661,63 +1309,69 @@ function createWindow() {
 
   const rendererHtml = path.join(__dirname, '../renderer/index.html')
 
-  if (isDev) {
-    findViteDevServer().then((devUrl) => {
-      if (devUrl) {
-        console.log(`[Electron] Loading Vite dev server: ${devUrl}`)
-        mainWindow?.loadURL(devUrl)
-        mainWindow?.webContents.openDevTools()
-      } else if (fs.existsSync(rendererHtml)) {
-        console.log('[Electron] Vite dev server not found, loading built files')
-        mainWindow?.loadFile(rendererHtml)
-      } else {
-        console.error('[Electron] No renderer available. Run "npm run build:renderer" first.')
+  if (web) {
+    attachWebWindowEvents(mainWindow)
+    attachWebNavigationGuards(mainWindow.webContents)
+    void loadWebConsole()
+  } else {
+    if (isDev) {
+      findViteDevServer().then((devUrl) => {
+        if (devUrl) {
+          console.log(`[Electron] Loading Vite dev server: ${devUrl}`)
+          mainWindow?.loadURL(devUrl)
+          mainWindow?.webContents.openDevTools()
+        } else if (fs.existsSync(rendererHtml)) {
+          console.log('[Electron] Vite dev server not found, loading built files')
+          mainWindow?.loadFile(rendererHtml)
+        } else {
+          console.error('[Electron] No renderer available. Run "npm run build:renderer" first.')
+        }
+      })
+    } else {
+      mainWindow.loadFile(rendererHtml)
+    }
+
+    // Surface renderer-side console output and load failures to the main-process
+    // stdout. Without this, "stuck on initializing" hangs are invisible from the
+    // terminal because all renderer logs stay in the (closed) devtools.
+    mainWindow.webContents.on('console-message', (_e, level, message, line, sourceId) => {
+      console.log(`[renderer:${level}] ${message} (${sourceId}:${line})`)
+    })
+    mainWindow.webContents.on('did-fail-load', (_e, code, desc, url) => {
+      console.error(`[renderer] did-fail-load ${code} ${desc} ${url}`)
+    })
+
+    // Replay the backend's current state to a renderer that has just loaded.
+    // Backend events are fire-and-forget sends, but the renderer only subscribes
+    // once React has mounted — so a failure detected in the first few hundred
+    // milliseconds (a missing executable is detected almost immediately) was
+    // announced to nobody, and the user was left staring at the generic
+    // "initialization failed" with no reason attached.
+    mainWindow.webContents.on('did-finish-load', () => {
+      sendBackendState()
+    })
+
+    mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+      shell.openExternal(url)
+      return { action: 'deny' }
+    })
+
+    // Last-resort backstop for a stray file drop: Chromium would navigate the
+    // renderer to the dropped file and the UI would be gone until restart.
+    // Renderer reloads keep the same URL, so they are unaffected.
+    mainWindow.webContents.on('will-navigate', (e, url) => {
+      if (url.startsWith('file:') && url !== mainWindow?.webContents.getURL()) {
+        console.warn(`[Electron] Blocked navigation to dropped file: ${url}`)
+        e.preventDefault()
       }
     })
-  } else {
-    mainWindow.loadFile(rendererHtml)
   }
-
-  // Surface renderer-side console output and load failures to the main-process
-  // stdout. Without this, "stuck on initializing" hangs are invisible from the
-  // terminal because all renderer logs stay in the (closed) devtools.
-  mainWindow.webContents.on('console-message', (_e, level, message, line, sourceId) => {
-    console.log(`[renderer:${level}] ${message} (${sourceId}:${line})`)
-  })
-  mainWindow.webContents.on('did-fail-load', (_e, code, desc, url) => {
-    console.error(`[renderer] did-fail-load ${code} ${desc} ${url}`)
-  })
-
-  // Replay the backend's current state to a renderer that has just loaded.
-  // Backend events are fire-and-forget sends, but the renderer only subscribes
-  // once React has mounted — so a failure detected in the first few hundred
-  // milliseconds (a missing executable is detected almost immediately) was
-  // announced to nobody, and the user was left staring at the generic
-  // "initialization failed" with no reason attached.
-  mainWindow.webContents.on('did-finish-load', () => {
-    sendBackendState()
-  })
 
   mainWindow.once('ready-to-show', () => {
     // Skip the initial paint when autostarted hidden: the window stays in the
     // tray/Dock until the user opens it, matching the "unobtrusive" intent.
     if (launchedHidden()) return
     mainWindow?.show()
-  })
-
-  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url)
-    return { action: 'deny' }
-  })
-
-  // Last-resort backstop for a stray file drop: Chromium would navigate the
-  // renderer to the dropped file and the UI would be gone until restart.
-  // Renderer reloads keep the same URL, so they are unaffected.
-  mainWindow.webContents.on('will-navigate', (e, url) => {
-    if (url.startsWith('file:') && url !== mainWindow?.webContents.getURL()) {
-      console.warn(`[Electron] Blocked navigation to dropped file: ${url}`)
-      e.preventDefault()
-    }
   })
 
   // Native right-click menu. Images need a custom Save/Copy because the
@@ -958,20 +1612,21 @@ function setupIPC() {
     return true
   })
 
-  // Local vs remote backend. Changing it tears down whichever is running so the
-  // switch takes effect without a relaunch; the renderer reloads afterwards.
+  // Local / remote / web interface. Changing it tears down whichever backend is
+  // running, clears the old server session when needed, and rebuilds the main
+  // window so the right frame/preload/loading path takes effect.
   ipcMain.handle('get-server-config', () => getServerConfig())
+  ipcMain.handle('is-web-mode-supported', () => !isLegacyWindows(process.platform, os.release()))
+  ipcMain.handle('get-default-web-url', () => DEFAULT_WEB_URL)
+  ipcMain.handle('open-log-folder', async () => {
+    await shell.openPath(COW_DATA_DIR)
+  })
 
   ipcMain.handle('set-server-config', async (_event, next: Partial<ServerConfig>) => {
-    const saved = setServerConfig(next)
-    try {
-      pythonBackend?.stop()
-    } catch (e) {
-      console.warn('[backend] stop before switch failed:', e)
+    if (next?.mode === 'web' && isLegacyWindows(process.platform, os.release())) {
+      throw new Error('current Windows version does not support web mode')
     }
-    pythonBackend = null
-    await startBackend()
-    return saved
+    return switchServerConfig(next)
   })
 
   ipcMain.handle('save-file-from-url', (event, payload: { url: string; fileName?: string }) =>
@@ -1106,24 +1761,7 @@ function setupIPC() {
     setUpdateFeedQuery(params)
   })
   ipcMain.handle('update-install', () => {
-    // Let the window actually close so the app can fully quit — otherwise the
-    // close-to-tray handler preventDefault()s it, the process stays alive, and
-    // Squirrel.Mac can't swap the app bundle (the update silently no-ops and
-    // relaunching still shows the old version).
-    isQuitting = true
-    // Kill the backend SYNCHRONOUSLY before handing off to the installer. On
-    // Windows the NSIS silent updater deletes the old install right away, and a
-    // still-running cowagent-backend.exe locks those files, aborting the update
-    // with "卸载旧应用程序文件失败:2". before-quit's async stop() sends SIGTERM
-    // and returns immediately (a no-op for a native Windows exe), so it loses
-    // the race. stopSync() blocks until the process tree is gone. Best-effort:
-    // never let a teardown hiccup block the update.
-    try {
-      pythonBackend?.stopSync()
-    } catch {
-      // ignore — proceed with the install regardless
-    }
-    quitAndInstall()
+    installUpdateNow()
   })
 
   // Synchronous OS locale lookup (e.g. "zh-CN", "en-US"). Used by the renderer
@@ -1209,8 +1847,13 @@ function serveExcalidrawAssets() {
 }
 
 app.whenReady().then(async () => {
+  resolveAndApplyLaunchConfig()
   serveExcalidrawAssets()
+  app.on('web-contents-created', (_event, contents) => {
+    if (isWebMode()) attachWebNavigationGuards(contents)
+  })
   allowBackendFraming(session.defaultSession, () => {
+    if (isWebMode()) return currentWebUrl()
     const server = getServerConfig()
     if (server.mode === 'remote') return server.url
     return pythonBackend ? `http://127.0.0.1:${pythonBackend.getPort()}` : ''
@@ -1231,11 +1874,67 @@ app.whenReady().then(async () => {
     }
   }
 
-  // The chat input's voice recording uses getUserMedia. Approval of media
-  // permission requests isn't guaranteed without an explicit handler across
-  // Electron versions/platforms, so allow them; other permission types keep
-  // the same default allow behavior the app had without a handler.
-  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(true))
+  // The chat input's voice recording uses getUserMedia. Local/remote keep the
+  // old permissive behavior; web mode only grants the short whitelist to the
+  // configured server origin and refuses everything else.
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    if (!isWebMode()) {
+      callback(true)
+      return
+    }
+    const requestingUrl =
+      (details as { requestingUrl?: string } | undefined)?.requestingUrl || webContents?.getURL() || ''
+    const origin = originOf(requestingUrl)
+    if (!permissionAllowed(origin, permission, webServerOrigin())) {
+      console.warn(`[web-mode] denied permission=${permission} origin=${origin || '<none>'}`)
+      callback(false)
+      return
+    }
+    if (permission === 'media' && process.platform === 'darwin') {
+      const mediaTypes = (details as { mediaTypes?: string[] } | undefined)?.mediaTypes || []
+      const wantsVideo = mediaTypes.length > 0 && mediaTypes.every((t) => t === 'video')
+      void (async () => {
+        try {
+          const kind = wantsVideo ? 'camera' : 'microphone'
+          if (systemPreferences.getMediaAccessStatus(kind) === 'granted') {
+            callback(true)
+            return
+          }
+          callback(await systemPreferences.askForMediaAccess(kind))
+        } catch {
+          callback(false)
+        }
+      })()
+      return
+    }
+    callback(true)
+  })
+  session.defaultSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) => {
+    if (!isWebMode()) return true
+    const requestingUrl =
+      (details as { requestingUrl?: string } | undefined)?.requestingUrl || webContents?.getURL() || ''
+    const origin = originOf(requestingOrigin) || originOf(requestingUrl)
+    return permissionAllowed(origin, permission, webServerOrigin())
+  })
+
+  // Web downloads get a native save dialog with the Content-Disposition name
+  // (including Chinese names) pre-filled in the user's Downloads folder.
+  session.defaultSession.on('will-download', (_event, item) => {
+    if (!isWebMode()) return
+    const filename = sanitizeDownloadFilename(item.getFilename())
+    const defaultPath = path.join(app.getPath('downloads'), filename)
+    item.setSaveDialogOptions({ defaultPath })
+    console.log(`[web-mode] download started: ${filename} origin=${originOf(item.getURL()) || '<none>'}`)
+    item.once('done', (_doneEvent, state) => {
+      const savePath = item.getSavePath()
+      if (state === 'completed') {
+        console.log(`[web-mode] download completed: ${filename} -> ${savePath}`)
+        return
+      }
+      console.warn(`[web-mode] download ${state}: ${filename}${savePath ? ` -> ${savePath}` : ''}`)
+      if (savePath) void fs.promises.rm(savePath, { force: true }).catch(() => {})
+    })
+  })
 
   // On macOS the Chromium-layer handler above isn't enough: getUserMedia also
   // needs system-level (TCC) microphone authorization, which only the native
@@ -1257,7 +1956,8 @@ app.whenReady().then(async () => {
   setupScreenshotIPC()
   setupAppIconIPC({ getWindow: () => mainWindow, getTray })
   createWindow()
-  buildAppMenu(() => mainWindow)
+  refreshAppMenu()
+  if (launchFallbackReason) showLaunchFallbackNotice()
   // No menu-bar tray on macOS — the Dock + window controls are enough there.
   // Keep the tray on Windows/Linux where minimizing to a tray icon is expected.
   if (!isMac) {
@@ -1268,6 +1968,14 @@ app.whenReady().then(async () => {
         isQuitting = true
         app.quit()
       },
+      isWebMode: () => isWebMode(),
+      onWebRoute: (route) => openWebRoute(route),
+      onOpenServerSettings: () => openSettingsWindow(),
+      onReload: () => {
+        if (isWebMode()) reloadWeb()
+        else mainWindow?.webContents.reload()
+      },
+      onCheckForUpdates: () => checkForUpdates(true),
     })
   }
   // Re-apply a previously set icon/title before the page loads.
@@ -1278,7 +1986,7 @@ app.whenReady().then(async () => {
   } catch (e) {
     console.warn('[app-icon] shortcut repair failed:', (e as Error).message)
   }
-  await startBackend()
+  if (launchMode !== 'web') await startBackend()
 
   // Wire auto-update: a first silent check a few seconds after launch (so it
   // doesn't compete with backend startup), then poll every 4 hours so a
@@ -1287,6 +1995,9 @@ app.whenReady().then(async () => {
   // the user dismisses it these polls only keep the footer/menu dot lit rather
   // than re-popping the panel. autoDownload is off, so any update is opt-in.
   initUpdater(() => mainWindow)
+  // Web mode has no React renderer listening for update-status, so the shell
+  // shows native notifications/dialogs instead (local/remote still use the UI).
+  setUpdateStatusListener(handleWebUpdateStatus)
   setTimeout(() => checkForUpdates(), 5000)
   const UPDATE_POLL_MS = 4 * 60 * 60 * 1000
   setInterval(() => checkForUpdates(), UPDATE_POLL_MS)
@@ -1295,7 +2006,7 @@ app.whenReady().then(async () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow()
     } else {
-      mainWindow?.show()
+      showMainWindow()
     }
   })
 })

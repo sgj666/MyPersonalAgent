@@ -8,12 +8,20 @@ interface TrayDeps {
   iconPath?: string
   // Called when the user picks "Quit" so the app can fully exit.
   onQuit: () => void
+  // Optional shell-level actions (server settings, updates, web navigation).
+  // In web mode New Chat navigates the loaded web console instead of sending
+  // an IPC message the remote page would never receive.
+  isWebMode?: () => boolean
+  onWebRoute?: (route: string) => void
+  onOpenServerSettings?: () => void
+  onReload?: () => void
+  onCheckForUpdates?: () => void
 }
 
 // Build a system tray icon with a minimal menu (Windows/Linux only — macOS
 // uses the Dock instead). Lets users restore the window after closing it to the
 // background and start a new chat quickly.
-export function createTray({ getWindow, iconPath, onQuit }: TrayDeps): Tray | null {
+export function createTray({ getWindow, iconPath, onQuit, ...actions }: TrayDeps): Tray | null {
   if (tray) return tray
   if (!iconPath) return null
 
@@ -39,9 +47,19 @@ export function createTray({ getWindow, iconPath, onQuit }: TrayDeps): Tray | nu
       label: 'New Chat',
       click: () => {
         showWindow()
-        getWindow()?.webContents.send('menu-action', 'new-chat')
+        if (actions.isWebMode?.()) actions.onWebRoute?.('/')
+        else getWindow()?.webContents.send('menu-action', 'new-chat')
       },
     },
+    ...(actions.onReload
+      ? [{ label: 'Reload', click: () => actions.onReload?.() } as Electron.MenuItemConstructorOptions]
+      : []),
+    ...(actions.onOpenServerSettings
+      ? [{ label: 'Server Settings…', click: () => actions.onOpenServerSettings?.() } as Electron.MenuItemConstructorOptions]
+      : []),
+    ...(actions.onCheckForUpdates
+      ? [{ label: 'Check for Updates…', click: () => actions.onCheckForUpdates?.() } as Electron.MenuItemConstructorOptions]
+      : []),
     { type: 'separator' },
     { label: 'Quit', click: onQuit },
   ])
