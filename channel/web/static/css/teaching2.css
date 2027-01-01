@@ -311,47 +311,56 @@ html.dark #view-scores.tw-view {
     font-weight: 800;
     color: var(--tw-ink-2);
     text-align: center;
-    padding: 6px 4px;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-}
-
-.tw-tt-corner { width: 96px; }
-
-.tw-tt-period {
-    width: 96px;
-    text-align: left;
-    font-weight: 800;
-    font-size: 12px;
-    color: var(--tw-ink-2);
-    padding: 4px 6px;
+    padding: 4px;
     background: var(--tw-surface-2);
     border: 1px solid var(--tw-rim);
-    border-radius: 10px;
+    border-radius: 8px;
 }
 
-.tw-tt-times {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    margin-top: 4px;
+.tw-tt-corner { width: 72px; }
+
+.tw-tt-period {
+    width: 72px;
+    text-align: center;
+    font-weight: 800;
+    color: var(--tw-ink-2);
+    padding: 4px;
+    background: var(--tw-surface-2);
+    border: 1px solid var(--tw-rim);
+    border-radius: 8px;
 }
 
-.tw-tt-td { height: 74px; }
+.tw-tt-period b {
+    display: block;
+    font-size: 14px;
+    line-height: 1.2;
+}
+
+.tw-tt-period small {
+    display: block;
+    font-size: 9.5px;
+    line-height: 1.2;
+    font-weight: 600;
+    color: var(--tw-ink-3);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.tw-tt-td { height: 62px; }
 
 .tw-tt-cell {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
+    align-items: center;
     justify-content: center;
-    gap: 2px;
+    gap: 1px;
     width: 100%;
     height: 100%;
-    min-height: 74px;
-    padding: 8px 9px;
-    text-align: left;
+    min-height: 56px;
+    padding: 3px 6px;
+    text-align: center;
     border: 1px solid var(--tw-rim);
-    border-radius: 12px;
+    border-radius: 10px;
     background: var(--tw-surface);
     box-shadow: var(--twb-shadow-sm);
     color: var(--tw-ink);
@@ -361,31 +370,34 @@ html.dark #view-scores.tw-view {
 
 .tw-tt-cell:hover { transform: translate(-1px, -1px); box-shadow: var(--twb-shadow); }
 .tw-tt-cell:focus-visible { outline: 3px solid var(--tw-accent); outline-offset: 2px; }
-.tw-tt-cell b { font-size: 13px; font-weight: 800; line-height: 1.25; }
-.tw-tt-cell small { font-size: 11.5px; font-weight: 600; color: rgba(45, 55, 72, 0.75); }
+.tw-tt-cell b { font-size: 12px; font-weight: 800; line-height: 1.2; }
+.tw-tt-cell small { font-size: 10px; font-weight: 600; line-height: 1.2; color: rgba(45, 55, 72, 0.75); }
 
 .tw-tt-kind {
-    font-size: 10px;
+    font-size: 8.5px;
     font-weight: 800;
     letter-spacing: 0.03em;
     text-transform: uppercase;
-    padding: 1px 6px;
+    line-height: 1.25;
+    padding: 1px 5px;
     border-radius: 999px;
     background: rgba(255, 255, 255, 0.55);
 }
 
 .tw-tt-cell.is-empty {
+    flex-direction: row;
     align-items: center;
     justify-content: center;
+    gap: 4px;
     background: transparent;
     border-style: dashed;
     box-shadow: none;
     color: var(--tw-ink-3);
-    font-size: 11.5px;
+    font-size: 11px;
     font-weight: 700;
 }
 
-.tw-tt-cell.is-empty i { font-size: 12px; }
+.tw-tt-cell.is-empty i { font-size: 11px; }
 .tw-tt-cell.is-empty:hover { background: var(--tw-surface-2); }
 
 .tw-tt-cell.is-regular { background: var(--tw-accent-soft); }
@@ -808,7 +820,7 @@ html.dark .tw-hw-state.is-fix.is-on { background: var(--tw-card-d); color: var(-
     color: var(--tw-accent-ink);
 }
 
-.tw-tt-td { height: 84px; }
+.tw-tt-td { height: 62px; }
 
 .tw-tt-cell.is-not-mine {
     border-style: dashed;
@@ -819,7 +831,7 @@ html.dark .tw-hw-state.is-fix.is-on { background: var(--tw-card-d); color: var(-
 .tw-tt-cell.is-filtered {
     align-items: center;
     justify-content: center;
-    min-height: 84px;
+    min-height: 56px;
     background: transparent;
     border-style: dashed;
     box-shadow: none;
@@ -832,7 +844,7 @@ html.dark .tw-hw-state.is-fix.is-on { background: var(--tw-card-d); color: var(-
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    font-size: 10px;
+    font-size: 9px;
     font-weight: 800;
     letter-spacing: 0.02em;
     color: var(--tw-accent-hover);
@@ -859,52 +871,112 @@ html.dark .tw-tt-mine { color: var(--tw-accent); }
 @media print {
     body * { visibility: hidden; }
 
-    #view-timetable,
-    #view-timetable * { visibility: visible; }
+    #view-timetable.active,
+    #view-timetable.active * { visibility: visible; }
 
-    #view-timetable {
+    #view-timetable.active {
         position: absolute;
         inset: 0;
         display: block;
         background: #FFFFFF;
     }
 
-    #view-timetable .tw-page-head,
-    #view-timetable #timetable-status,
-    #view-timetable .tw-tt-side,
-    #view-timetable .tw-tt-controls { display: none !important; }
+    #view-timetable.active .tw-page-head,
+    #view-timetable.active #timetable-status,
+    #view-timetable.active .tw-tt-side,
+    #view-timetable.active .tw-tt-controls { display: none !important; }
 
-    #view-timetable .tw-scroll {
+    #view-timetable.active .tw-scroll {
         padding: 0;
         overflow: visible;
     }
 
-    #view-timetable .tw-card {
+    #view-timetable.active .tw-card {
         border: 0;
         box-shadow: none;
         padding: 0;
     }
 
-    #view-timetable .tw-tt { min-width: 0; border-spacing: 2px; }
-    #view-timetable .tw-tt-cell,
-    #view-timetable .tw-tt-period { box-shadow: none; }
-    #view-timetable .tw-tt-cell.is-empty { border-style: solid; border-color: #CCCCCC; }
-    #view-timetable .tw-tt-cell small,
-    #view-timetable .tw-tt-kind { color: #333333; }
-    #view-timetable .tw-input-time { border: 0; padding: 0; height: auto; }
+    #view-timetable.active .tw-tt { min-width: 0; border-spacing: 2px; }
+    #view-timetable.active .tw-tt-cell,
+    #view-timetable.active .tw-tt-period { box-shadow: none; }
+    #view-timetable.active .tw-tt-cell.is-empty { border-style: solid; border-color: #CCCCCC; }
+    #view-timetable.active .tw-tt-cell small,
+    #view-timetable.active .tw-tt-kind { color: #333333; }
+    #view-timetable.active .tw-input-time { border: 0; padding: 0; height: auto; }
 }
 
-/* ---------- 节次：可改名的行与大课间横带 ----------
-   A row is either a lesson or a break. The break is one band across the week
-   because nothing can be scheduled into it, and both keep an editable name so
-   a school that calls 第 3 节 "英语走班" can say so. */
-.tw-tt-period-name {
+/* ---------- 节次弹窗与大课间横带 ----------
+   The grid row heads are read-only; names, times and row order are edited in
+   #tt-periods-dialog, mirroring the desktop PeriodsDialog. */
+.tw-tt-periods-card { max-width: 560px; }
+.tw-tt-periods-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 12px;
+}
+
+.tw-tt-periods {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: min(52vh, 420px);
+    overflow-y: auto;
+    padding: 2px 8px;
+}
+
+.tw-tt-period-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.tw-tt-period-row.is-break {
+    padding: 6px 8px;
+    margin: 2px -8px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--tw-ink-2) 8%, transparent);
+}
+
+.tw-tt-period-row.is-break .tw-tt-period-name-input { font-style: italic; }
+
+#tt-periods-dialog .tw-input {
+    min-height: 34px;
+    height: 34px;
+    padding: 0 8px;
+    font-size: 12.5px;
+    border-radius: 10px;
+}
+
+#tt-periods-dialog .tw-tt-period-name-input {
+    flex: 0 0 120px;
+    width: 120px;
+}
+
+#tt-periods-dialog .tw-tt-period-time {
+    flex: 0 0 96px;
     width: 96px;
-    margin-bottom: 4px;
-    font-size: 12px;
+}
+
+.tw-tt-period-dash {
+    color: var(--tw-ink-3);
     font-weight: 800;
-    padding: 3px 6px;
-    height: auto;
+}
+
+.tw-tt-period-row .tw-icon-btn {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border-radius: 8px;
+    font-size: 11px;
+    box-shadow: var(--twb-shadow-sm);
+}
+
+.tw-tt-period-add {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
 }
 
 .tw-tt-break td {
@@ -912,34 +984,24 @@ html.dark .tw-tt-mine { color: var(--tw-accent); }
     background: color-mix(in srgb, var(--tw-ink-2) 7%, transparent);
     border-left: 0;
     border-right: 0;
+    text-align: left;
+    font-size: 11.5px;
+    font-weight: 800;
+    color: var(--tw-ink-2);
 }
 
 .tw-tt-break-name {
-    width: 120px;
-    height: auto;
-    padding: 3px 8px;
     margin-right: 8px;
-    font-size: 12px;
-    font-weight: 800;
-    font-style: italic;
+    letter-spacing: 0.02em;
+}
+
+.tw-tt-break small {
+    font-weight: 700;
+    opacity: 0.8;
+    font-variant-numeric: tabular-nums;
 }
 
 html.dark .tw-tt-break td { background: color-mix(in srgb, var(--tw-ink) 8%, transparent); }
-
-/* 行内「在此之后加大课间」：贴着时间输入，不撑高表头。 */
-.tw-tt-insert {
-    margin-left: 4px;
-    width: 22px;
-    height: 22px;
-    min-height: 22px;
-    padding: 0;
-    border-radius: 6px;
-    font-size: 10px;
-    opacity: 0.55;
-}
-
-.tw-tt-insert:hover { opacity: 1; }
-.tw-tt-break .tw-tt-insert { margin-left: auto; }
 
 /* =====================================================================
    Teaching plans (weekly plan + legacy progress tab)
@@ -1611,10 +1673,10 @@ label.tw-pl-pick { cursor: pointer; }
 
 @media print {
     body * { visibility: hidden; }
-    #view-progress,
-    #view-progress * { visibility: visible; }
+    #view-progress.active,
+    #view-progress.active * { visibility: visible; }
 
-    #view-progress {
+    #view-progress.active {
         position: absolute;
         inset: 0;
         display: block !important;
@@ -1622,29 +1684,29 @@ label.tw-pl-pick { cursor: pointer; }
         color: #111111;
     }
 
-    #view-progress .tw-scroll { padding: 0 !important; overflow: visible !important; height: auto; }
-    #view-progress .tw-page { display: block !important; gap: 0; }
+    #view-progress.active .tw-scroll { padding: 0 !important; overflow: visible !important; height: auto; }
+    #view-progress.active .tw-page { display: block !important; gap: 0; }
 
-    #view-progress .tw-page-head,
-    #view-progress #plan-status,
-    #view-progress .tw-acad-side,
-    #view-progress .tw-pl-topbar,
-    #view-progress .tw-pl-weekhead,
-    #view-progress .tw-pl-toolbar,
-    #view-progress .tw-pl-overview,
-    #view-progress .tw-pl-card-actions,
-    #view-progress .tw-pl-dayadd,
-    #view-progress .tw-pl-empty-actions,
-    #view-progress .tw-modal,
-    #view-progress .tw-pl-ai-layer,
-    #view-progress #pl-pane-progress { display: none !important; }
+    #view-progress.active .tw-page-head,
+    #view-progress.active #plan-status,
+    #view-progress.active .tw-acad-side,
+    #view-progress.active .tw-pl-topbar,
+    #view-progress.active .tw-pl-weekhead,
+    #view-progress.active .tw-pl-toolbar,
+    #view-progress.active .tw-pl-overview,
+    #view-progress.active .tw-pl-card-actions,
+    #view-progress.active .tw-pl-dayadd,
+    #view-progress.active .tw-pl-empty-actions,
+    #view-progress.active .tw-modal,
+    #view-progress.active .tw-pl-ai-layer,
+    #view-progress.active #pl-pane-progress { display: none !important; }
 
-    #view-progress .tw-card { border: 0; box-shadow: none; padding: 0; }
-    #view-progress .tw-pl-print-only { display: block; margin-bottom: 10px; }
-    #view-progress .tw-pl-print-only h2 { font-size: 20px; margin-bottom: 4px; }
-    #view-progress .tw-pl-print-only p { font-size: 12px; margin: 2px 0; }
+    #view-progress.active .tw-card { border: 0; box-shadow: none; padding: 0; }
+    #view-progress.active .tw-pl-print-only { display: block; margin-bottom: 10px; }
+    #view-progress.active .tw-pl-print-only h2 { font-size: 20px; margin-bottom: 4px; }
+    #view-progress.active .tw-pl-print-only p { font-size: 12px; margin: 2px 0; }
 
-    #view-progress .tw-pl-day {
+    #view-progress.active .tw-pl-day {
         background: #FFFFFF;
         border: 0;
         border-top: 1px solid #CCCCCC;
@@ -1653,15 +1715,15 @@ label.tw-pl-pick { cursor: pointer; }
         break-inside: avoid;
     }
 
-    #view-progress .tw-pl-dayhead { margin-bottom: 4px; }
-    #view-progress .tw-pl-card {
+    #view-progress.active .tw-pl-dayhead { margin-bottom: 4px; }
+    #view-progress.active .tw-pl-card {
         box-shadow: none;
         border: 1px solid #CCCCCC;
         padding: 6px 8px;
         break-inside: avoid;
     }
-    #view-progress .tw-pl-check { width: 18px; height: 18px; font-size: 9px; }
-    #view-progress .tw-pl-sums .tw-pl-sum-v {
+    #view-progress.active .tw-pl-check { width: 18px; height: 18px; font-size: 9px; }
+    #view-progress.active .tw-pl-sums .tw-pl-sum-v {
         display: block;
         overflow: visible;
         -webkit-line-clamp: unset;

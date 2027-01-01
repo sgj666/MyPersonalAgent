@@ -15,6 +15,9 @@
                                             aria-pressed="false" onclick="twTtToggleMine()">
                                         <i class="fas fa-circle-dot" aria-hidden="true"></i><span data-i18n="tw_tt_mine_only">只看我的课</span>
                                     </button>
+                                    <button type="button" class="tw-btn" onclick="twTtOpenPeriods()">
+                                        <i class="fas fa-clock" aria-hidden="true"></i><span data-i18n="tw_tt_periods">节次时间</span>
+                                    </button>
                                     <button type="button" class="tw-btn" onclick="twTtAddPeriod()">
                                         <i class="fas fa-plus" aria-hidden="true"></i><span data-i18n="tw_tt_add_period">加一节</span>
                                     </button>
@@ -57,6 +60,39 @@
                                 </aside>
                             </div>
 
+                        </div>
+                    </div>
+
+                    <!-- Period times: the grid row heads are read-only; editing
+                         names, times and row order all happens here. -->
+                    <div id="tt-periods-dialog" class="tw-modal hidden">
+                        <div class="tw-modal-scrim" onclick="twTtClosePeriods()"></div>
+                        <div class="tw-modal-card tw-tt-periods-card" role="dialog" aria-modal="true" aria-labelledby="tt-periods-title">
+                            <div class="tw-modal-head">
+                                <h2 id="tt-periods-title" data-i18n="tw_tt_periods">节次时间</h2>
+                                <button type="button" class="tw-icon-btn" onclick="twTtClosePeriods()"
+                                        data-i18n-aria-label="tw_cancel" aria-label="取消">
+                                    <i class="fas fa-xmark" aria-hidden="true"></i>
+                                </button>
+                            </div>
+                            <div class="tw-tt-periods-body">
+                                <p class="tw-hint" data-i18n="tw_tt_periods_hint">设置每天上课的时间；删除节次会同时移除该节的固定课。</p>
+                                <div id="tt-periods-list" class="tw-tt-periods"></div>
+                                <div class="tw-tt-period-add">
+                                    <button type="button" class="tw-btn tw-btn-sm" onclick="twTtDraftAppend('period')">
+                                        <i class="fas fa-plus" aria-hidden="true"></i><span data-i18n="tw_tt_add_period">加一节</span>
+                                    </button>
+                                    <button type="button" class="tw-btn tw-btn-sm" onclick="twTtDraftAppend('break')">
+                                        <i class="fas fa-mug-hot" aria-hidden="true"></i><span data-i18n="tw_tt_add_break_end">在末尾加大课间</span>
+                                    </button>
+                                </div>
+                                <p id="tt-periods-count" class="tw-hint"></p>
+                                <p id="tt-periods-status" class="tw-status" role="status"></p>
+                            </div>
+                            <div class="tw-modal-actions">
+                                <button type="button" class="tw-btn" onclick="twTtClosePeriods()" data-i18n="tw_cancel">取消</button>
+                                <button type="button" class="tw-btn tw-btn-primary" id="tt-periods-save" onclick="twTtSavePeriods()" data-i18n="tw_save">保存</button>
+                            </div>
                         </div>
                     </div>
 
