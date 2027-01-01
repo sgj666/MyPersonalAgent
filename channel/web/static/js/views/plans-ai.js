@@ -19,6 +19,24 @@ const TW_PL_AI_DATA_FILES = [
     'teaching/timetable.json', 'teaching/classes.json',
 ];
 
+/* One drawer, two teaching pages. The element ids are still written as
+   plan-ai-* below; twPlAiEl() maps them to the active page's prefix so the
+   plans drawer keeps its markup and the scores page reuses the same chrome. */
+const TW_AI_PAGES = {
+    plans: {
+        prefix: 'plan-ai-',
+        session: TW_PL_AI_SESSION,
+        files: TW_PL_AI_DATA_FILES,
+    },
+    scores: {
+        prefix: 'scores-ai-',
+        session: 'ai-scores',
+        files: ['teaching/exams.json', 'teaching/scores.json'],
+    },
+};
+
+let twAiPage = 'plans';
+const twAiBound = {};
 let twPlAiWired = false;
 let twPlAiOpened = false;
 let twPlAiWidth = 0;
@@ -37,11 +55,58 @@ let twPlAiLastSeq = 0;
 let twPlAiReconnectCount = 0;
 let twPlAiTriggerEl = null;
 
+function twAiCfg() {
+    return TW_AI_PAGES[twAiPage] || TW_AI_PAGES.plans;
+}
+
 function twPlAiEl(id) {
-    return document.getElementById(id);
+    const cfg = twAiCfg();
+    const mapped = id.indexOf('plan-ai-') === 0
+        ? cfg.prefix + id.slice('plan-ai-'.length)
+        : id;
+    return document.getElementById(mapped);
+}
+
+function twAiSelectPage(pageKey) {
+    if (!TW_AI_PAGES[pageKey] || twAiPage === pageKey) return;
+    if (twPlAiOpened) twPlAiClose();
+    if (twPlAiStreaming) {
+        twPlAiStopSource();
+        twPlAiStreaming = false;
+        twPlAiRequestId = null;
+        twPlAiBotEl = null;
+    }
+    twAiPage = pageKey;
+    twPlAiHistoryLoaded = false;
+    twPlAiHistoryLoading = null;
+    twPlAiWidth = 0;
+    twPlAiAccum = '';
+    twPlAiLastRaw = '';
+    twPlAiLastSeq = 0;
+}
+
+function twAiOpenPage(pageKey) {
+    if (!TW_AI_PAGES[pageKey]) return;
+    twAiSelectPage(pageKey);
+    twPlAiInit();
+    twPlAiOpen();
 }
 
 function twPlAiBuildPrompt(request) {
+    if (twAiPage === 'scores') {
+        const cfg = twAiCfg();
+        return [
+            request,
+            '',
+            '要求：',
+            '1. 先读这些文件拿到真实数据：' + cfg.files.map(file => '~/cow/' + file).join('、') +
+                '。文件不存在或为空就直说「目前还没有数据」，不要编造，也不要说「接口不可用」。',
+            '2. 只有用户明确要求改动时才写入；写入前核对班级、考试、分项和分数，避免覆盖别人刚改的内容。',
+            '3. 写 teaching/exams.json 或 teaching/scores.json 前先完整读出来再改，不要凭记忆重建；保留所有未改动的考试、班级与学生成绩。',
+            '4. 最后用一句话说明改了什么；没有改动就说「本次未修改数据」。',
+            '回答尽量简洁，用中文。',
+        ].join('\n');
+    }
     return [
         request,
         '',
@@ -77,9 +142,12 @@ function twPlAiSetWidth(width, persist) {
     }
 }
 
-function twPlAiInit() {
-    if (twPlAiWired) return;
-    twPlAiWired = true;
+function twPlAiBindElements() {
+    const cfg = twAiCfg();
+    if (twAiBound[cfg.prefix]) return;
+    const layer = twPlAiEl('plan-ai-layer');
+    if (!layer) return;
+    twAiBound[cfg.prefix] = true;
 
     const input = twPlAiEl('plan-ai-input');
     if (input) {
@@ -117,6 +185,12 @@ function twPlAiInit() {
         });
         resize.addEventListener('dblclick', () => twPlAiSetWidth(TW_PL_AI_DEFAULT_W, true));
     }
+}
+
+function twPlAiInit() {
+    twPlAiBindElements();
+    if (twPlAiWired) return;
+    twPlAiWired = true;
 
     document.addEventListener('keydown', e => {
         if (!twPlAiOpened) return;
@@ -149,6 +223,7 @@ function twPlAiInit() {
 }
 
 function twPlAiOnViewLoad() {
+    twAiSelectPage('plans');
     twPlAiInit();
     twPlAiSyncSendButton();
 }
@@ -234,7 +309,7 @@ function twPlAiEnsureHistory() {
     if (box) {
         box.innerHTML = '<div class="tw-pl-ai-loading">' + escapeHtml(t('tw_pl_ai_loading')) + '</div>';
     }
-    const request = fetch('/api/history?session_id=' + encodeURIComponent(TW_PL_AI_SESSION) + '&page=1&page_size=100')
+    const request = fetch('/api/history?session_id=' + encodeURIComponent(twAiCfg().session) + '&page=1&page_size=100')
         .then(r => r.json())
         .then(data => {
             if (!data || data.status !== 'success') {
@@ -458,7 +533,7 @@ function twPlAiSubmit(raw, opts) {
     twPlAiSyncSendButton();
 
     const body = {
-        session_id: TW_PL_AI_SESSION,
+        session_id: twAiCfg().session,
         message: twPlAiBuildPrompt(text),
         display: text,
         stream: true,
@@ -696,7 +771,7 @@ function twPlAiCancel() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
             request_id: requestId,
-            session_id: TW_PL_AI_SESSION,
+            session_id: twAiCfg().session,
             lang: currentLang,
         }),
     }).catch(() => { /* the stream will settle on its own */ });
