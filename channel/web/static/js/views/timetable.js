@@ -27,12 +27,17 @@ let twTtLoadToken = 0;
 let twTtWired = false;
 let twTtSaving = false;
 let twTtMineOnly = false;
+let twTtPeriodsDraft = null;
+let twTtPeriodsSaving = false;
 
 function loadTimetableView() {
     if (!twTtWired) {
         twTtWired = true;
         document.addEventListener('keydown', e => {
-            if (e.key === 'Escape') twTtCloseDialog();
+            if (e.key === 'Escape') {
+                twTtClosePeriods();
+                twTtCloseDialog();
+            }
         });
     }
     return twTtLoad();
@@ -145,32 +150,15 @@ function twTtRenderGrid() {
         .map(period => {
             const p = Number(period.index);
             const isBreak = (period.kind || 'period') === 'break';
+            const timeText = twTtPeriodTimeText(period);
             if (isBreak) {
                 // One band across the week: nothing can be scheduled into a
-                // break, and its name/times are edited in the same row.
+                // break, and its name/times are edited in the periods dialog.
                 const span = TW_TT_WEEKDAYS.length + 1;
                 return `<tr class="tw-tt-break">
                     <td colspan="${span}">
-                        <input type="text" class="tw-input tw-tt-break-name" value="${twAcadAttr(period.name || '')}"
-                               placeholder="${twAcadAttr(t('tw_tt_break_name'))}" maxlength="12"
-                               data-period="${p}" aria-label="${twAcadAttr(t('tw_tt_period_name'))}"
-                               onchange="twTtNameChanged(this)">
-                        <span class="tw-tt-times">
-                            <input type="time" class="tw-input tw-input-time" value="${twAcadAttr(period.start || '')}"
-                                   data-period="${p}" data-edge="start" aria-label="${twAcadAttr(t('tw_tt_start'))}"
-                                   onchange="twTtTimeChanged(this)">
-                            <input type="time" class="tw-input tw-input-time" value="${twAcadAttr(period.end || '')}"
-                                   data-period="${p}" data-edge="end" aria-label="${twAcadAttr(t('tw_tt_end'))}"
-                                   onchange="twTtTimeChanged(this)">
-                        </span>
-                        <button type="button" class="tw-icon-btn tw-tt-insert" title="${twAcadAttr(t('tw_tt_insert_period'))}"
-                                aria-label="${twAcadAttr(t('tw_tt_insert_period'))}" onclick="twTtInsertRow(${p}, 'period')">
-                            <i class="fas fa-plus" aria-hidden="true"></i>
-                        </button>
-                        <button type="button" class="tw-icon-btn tw-tt-insert" title="${twAcadAttr(t('tw_tt_insert_break'))}"
-                                aria-label="${twAcadAttr(t('tw_tt_insert_break'))}" onclick="twTtInsertRow(${p}, 'break')">
-                            <i class="fas fa-mug-hot" aria-hidden="true"></i>
-                        </button>
+                        <span class="tw-tt-break-name">${escapeHtml(period.name || t('tw_tt_break_name'))}</span>
+                        <small>${escapeHtml(timeText)}</small>
                     </td>
                 </tr>`;
             }
@@ -206,31 +194,176 @@ function twTtRenderGrid() {
             }).join('');
             return `<tr>
                 <th class="tw-tt-period" scope="row">
-                    <input type="text" class="tw-input tw-tt-period-name" value="${twAcadAttr(period.name || '')}"
-                           placeholder="${twAcadAttr(t('tw_tt_period_n').replace('{n}', String(p)))}" maxlength="12"
-                           data-period="${p}" aria-label="${twAcadAttr(t('tw_tt_period_name'))}"
-                           onchange="twTtNameChanged(this)">
-                    <span class="tw-tt-times">
-                        <input type="time" class="tw-input tw-input-time" value="${twAcadAttr(period.start || '')}"
-                               data-period="${p}" data-edge="start" aria-label="${twAcadAttr(t('tw_tt_start'))}"
-                               onchange="twTtTimeChanged(this)">
-                        <input type="time" class="tw-input tw-input-time" value="${twAcadAttr(period.end || '')}"
-                               data-period="${p}" data-edge="end" aria-label="${twAcadAttr(t('tw_tt_end'))}"
-                               onchange="twTtTimeChanged(this)">
-                        <button type="button" class="tw-icon-btn tw-tt-insert" title="${twAcadAttr(t('tw_tt_insert_period'))}"
-                                aria-label="${twAcadAttr(t('tw_tt_insert_period'))}" onclick="twTtInsertRow(${p}, 'period')">
-                            <i class="fas fa-plus" aria-hidden="true"></i>
-                        </button>
-                        <button type="button" class="tw-icon-btn tw-tt-insert" title="${twAcadAttr(t('tw_tt_insert_break'))}"
-                                aria-label="${twAcadAttr(t('tw_tt_insert_break'))}" onclick="twTtInsertRow(${p}, 'break')">
-                            <i class="fas fa-mug-hot" aria-hidden="true"></i>
-                        </button>
-                    </span>
+                    <b>${escapeHtml(period.name || t('tw_tt_period_n').replace('{n}', String(p)))}</b>
+                    <small>${escapeHtml(timeText)}</small>
                 </th>${cells}
             </tr>`;
         }).join('');
 
     wrap.innerHTML = `<table class="tw-tt"><caption class="tw-sr-only">${escapeHtml(t('tw_tt_week_title'))}</caption>${head}<tbody>${body}</tbody></table>`;
+}
+
+function twTtPeriodTimeText(period) {
+    const start = period.start || '';
+    const end = period.end || '';
+    if (!start && !end) return '—';
+    return (start || '—') + (end ? '–' + end : '');
+}
+
+// ---------- periods dialog ----------
+
+function twTtOpenPeriods() {
+    twTtPeriodsDraft = twTtData.periods.slice()
+        .sort((a, b) => Number(a.index) - Number(b.index))
+        .map(row => ({ ...row, oldIndex: Number(row.index) }));
+    twAcadStatus('tt-periods-status', '');
+    twTtRenderPeriodsDialog();
+    const dialog = document.getElementById('tt-periods-dialog');
+    if (dialog) dialog.classList.remove('hidden');
+    const first = document.querySelector('#tt-periods-list .tw-tt-period-name-input');
+    if (first) first.focus();
+}
+
+function twTtClosePeriods() {
+    const dialog = document.getElementById('tt-periods-dialog');
+    if (dialog) dialog.classList.add('hidden');
+    twTtPeriodsDraft = null;
+}
+
+function twTtRenderPeriodsDialog() {
+    const list = document.getElementById('tt-periods-list');
+    if (!list || !twTtPeriodsDraft) return;
+    list.innerHTML = twTtPeriodsDraft.map((row, i) => {
+        const isBreak = (row.kind || 'period') === 'break';
+        const placeholder = isBreak
+            ? t('tw_tt_break_name')
+            : t('tw_tt_period_n').replace('{n}', String(row.index));
+        const insertPeriod = twAcadAttr(t('tw_tt_insert_period'));
+        const insertBreak = twAcadAttr(t('tw_tt_insert_break'));
+        const remove = twAcadAttr(t('tw_delete'));
+        return `<div class="tw-tt-period-row${isBreak ? ' is-break' : ''}">
+            <input type="text" class="tw-input tw-tt-period-name-input" value="${twAcadAttr(row.name || '')}"
+                   placeholder="${twAcadAttr(placeholder)}" maxlength="12" data-at="${i}"
+                   aria-label="${twAcadAttr(t('tw_tt_period_name'))}" oninput="twTtDraftChanged(this, 'name')">
+            <input type="time" class="tw-input tw-tt-period-time" value="${twAcadAttr(row.start || '')}"
+                   data-at="${i}" aria-label="${twAcadAttr(t('tw_tt_start'))}" oninput="twTtDraftChanged(this, 'start')">
+            <span class="tw-tt-period-dash" aria-hidden="true">–</span>
+            <input type="time" class="tw-input tw-tt-period-time" value="${twAcadAttr(row.end || '')}"
+                   data-at="${i}" aria-label="${twAcadAttr(t('tw_tt_end'))}" oninput="twTtDraftChanged(this, 'end')">
+            <button type="button" class="tw-icon-btn" title="${insertPeriod}" aria-label="${insertPeriod}"
+                    onclick="twTtDraftInsert(${i}, 'period')"><i class="fas fa-plus" aria-hidden="true"></i></button>
+            <button type="button" class="tw-icon-btn" title="${insertBreak}" aria-label="${insertBreak}"
+                    onclick="twTtDraftInsert(${i}, 'break')"><i class="fas fa-mug-hot" aria-hidden="true"></i></button>
+            <button type="button" class="tw-icon-btn is-danger" title="${remove}" aria-label="${remove}"
+                    onclick="twTtDraftDelete(${i})"><i class="fas fa-trash" aria-hidden="true"></i></button>
+        </div>`;
+    }).join('');
+    const count = document.getElementById('tt-periods-count');
+    if (count) {
+        const lessons = twTtPeriodsDraft.filter(row => (row.kind || 'period') !== 'break').length;
+        count.textContent = t('tw_tt_lesson_count').replace('{n}', String(lessons));
+    }
+}
+
+function twTtDraftChanged(input, key) {
+    const at = Number(input.dataset.at);
+    if (!twTtPeriodsDraft || !twTtPeriodsDraft[at]) return;
+    twTtPeriodsDraft[at][key] = String(input.value || '');
+}
+
+function twTtDraftInsert(at, kind) {
+    if (!twTtPeriodsDraft || !twTtPeriodsDraft[at]) return;
+    const rows = twTtPeriodsDraft;
+    const cur = Number(rows[at].index);
+    let next;
+    if (kind === 'break') {
+        const ceiling = at + 1 < rows.length ? Number(rows[at + 1].index) : Math.floor(cur) + 1;
+        const inGap = rows.filter(row => Number(row.index) > cur && Number(row.index) < ceiling).length;
+        const step = (ceiling - cur) / (inGap + 2);
+        next = [...rows, { index: Number((cur + step).toFixed(2)), kind: 'break', name: '', start: '', end: '' }];
+    } else {
+        const shifted = rows.map(row => {
+            if (Number(row.index) <= cur) return row;
+            return { ...row, index: Number((Number(row.index) + 1).toFixed(2)) };
+        });
+        next = [...shifted, { index: Math.floor(cur) + 1, kind: 'period', name: '', start: '', end: '' }];
+    }
+    twTtPeriodsDraft = next.sort((a, b) => Number(a.index) - Number(b.index));
+    twTtRenderPeriodsDialog();
+}
+
+function twTtDraftDelete(at) {
+    if (!twTtPeriodsDraft) return;
+    twTtPeriodsDraft = twTtPeriodsDraft.filter((_, i) => i !== at);
+    twTtRenderPeriodsDialog();
+}
+
+function twTtDraftAppend(kind) {
+    if (!twTtPeriodsDraft) return;
+    const rows = twTtPeriodsDraft;
+    const last = rows.reduce((max, row) => Math.max(max, Number(row.index) || 0), 0);
+    let row;
+    if (kind === 'period') {
+        row = { index: Math.floor(last) + 1, kind: 'period', name: '', start: '', end: '' };
+    } else {
+        const after = Math.floor(last);
+        const nextLesson = rows
+            .map(item => Number(item.index))
+            .filter(value => Number.isFinite(value) && value > after)
+            .sort((a, b) => a - b)[0];
+        const stop = nextLesson === undefined ? after + 1 : nextLesson;
+        row = { index: Number(((after + stop) / 2).toFixed(2)), kind: 'break', name: '', start: '', end: '' };
+    }
+    twTtPeriodsDraft = [...rows, row].sort((a, b) => Number(a.index) - Number(b.index));
+    twTtRenderPeriodsDialog();
+}
+
+async function twTtSavePeriods() {
+    if (twTtPeriodsSaving || !twTtPeriodsDraft) return;
+    const kept = twTtPeriodsDraft.slice().sort((a, b) => Number(a.index) - Number(b.index));
+    const periodMap = {};
+    const periods = kept.map(row => {
+        if (row.oldIndex !== undefined) periodMap[String(row.oldIndex)] = Number(row.index);
+        return {
+            index: Number(row.index),
+            kind: row.kind || 'period',
+            name: String(row.name || '').trim(),
+            start: row.start || '',
+            end: row.end || '',
+        };
+    });
+    const finalPeriods = periods.length ? periods : TW_TT_DEFAULT_PERIODS.map((p, i) => ({
+        index: i + 1, kind: 'period', name: '', start: p.start, end: p.end,
+    }));
+    const finalMap = periods.length ? periodMap : {};
+    twTtPeriodsSaving = true;
+    const saveBtn = document.getElementById('tt-periods-save');
+    if (saveBtn) saveBtn.disabled = true;
+    twAcadStatus('tt-periods-status', t('tw_tt_saving'));
+    try {
+        const saved = await twAcadJSON('/api/teaching/timetable', 'PUT', {
+            periods: finalPeriods,
+            slots: twTtData.slots,
+            overrides: twTtData.overrides,
+            period_map: finalMap,
+        });
+        twTtData = {
+            periods: Array.isArray(saved.periods) ? saved.periods : finalPeriods,
+            slots: Array.isArray(saved.slots) ? saved.slots : twTtData.slots,
+            overrides: Array.isArray(saved.overrides) ? saved.overrides : twTtData.overrides,
+        };
+        twTtClosePeriods();
+        twTtRender();
+        twAcadStatus('timetable-status', t('tw_tt_periods_saved'));
+    } catch (err) {
+        twAcadStatus('tt-periods-status',
+            t('tw_save_failed').replace('{msg}', (err && err.message) || ''), true);
+        // Refresh the underlying table so a failed save never leaves stale rows.
+        twTtLoad();
+    } finally {
+        twTtPeriodsSaving = false;
+        if (saveBtn) saveBtn.disabled = false;
+    }
 }
 
 function twTtRenderStats() {
