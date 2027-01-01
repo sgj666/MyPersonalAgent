@@ -429,6 +429,7 @@ section before reordering or inserting a file.**
 | `artifacts.css` | Artifacts view, and the lit state of the header's view buttons |
 | `menu.css` | Custom sidebar labels, custom pages, menu editor |
 | `themes.css` | Theme list flyout and custom theme dialog, wallpaper and glass, theme logo |
+| `desktop-parity.css` | Desktop-client parity layer (loaded last): desktop tokens, rail/header/chat shell, clay-legacy updates and teacher-view values from `desktop/src/renderer/src/{index,assets/clay*}.css` |
 
 Things to watch when moving rules:
 
