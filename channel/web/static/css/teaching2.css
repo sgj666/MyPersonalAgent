@@ -1667,3 +1667,78 @@ label.tw-pl-pick { cursor: pointer; }
         -webkit-line-clamp: unset;
     }
 }
+
+/* ---------- compact class bar (frees the full width for the plan) ---------- */
+#view-progress .tw-acad-split {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    align-items: stretch;
+}
+#view-progress .tw-acad-side {
+    width: auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+}
+#view-progress .tw-acad-side > .tw-card-head {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+}
+#view-progress .tw-acad-side > .tw-card-head h2 {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--tw-ink-3);
+    white-space: nowrap;
+}
+#view-progress .tw-acad-side .tw-acad-list {
+    flex: 1 1 240px;
+    min-width: 0;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 8px;
+    max-height: none;
+    overflow: visible;
+}
+#view-progress .tw-acad-side .tw-acad-item {
+    padding: 0;
+    gap: 0;
+    border: 1px solid var(--tw-rim);
+    border-radius: 999px;
+    background: var(--tw-surface);
+}
+#view-progress .tw-acad-side .tw-acad-item:hover { background: var(--tw-surface-2); }
+#view-progress .tw-acad-side .tw-acad-item.is-active {
+    background: var(--tw-accent-soft);
+    border-color: rgba(82, 162, 119, .55);
+    box-shadow: var(--twb-shadow-sm);
+}
+#view-progress .tw-acad-side .tw-acad-item-main {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 6px;
+    padding: 6px 12px;
+    border-radius: 999px;
+}
+#view-progress .tw-acad-side .tw-acad-item-main b { font-size: 13px; }
+#view-progress .tw-acad-side .tw-acad-item-main small { font-size: 11px; }
+#view-progress .tw-acad-side .tw-empty {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 0;
+    text-align: left;
+}
+#view-progress .tw-acad-main { width: 100%; }
+
