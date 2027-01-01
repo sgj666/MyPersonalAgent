@@ -32,7 +32,7 @@ function _applyConfirmTone(tone) {
     document.getElementById('confirm-dialog-icon').className = style.icon;
 }
 
-function showConfirmDialog({ title, message, okText, cancelText, onConfirm, hideCancel, tone }) {
+function showConfirmDialog({ title, message, okText, cancelText, onConfirm, onCancel, hideCancel, tone }) {
     const overlay = document.getElementById('confirm-dialog-overlay');
     _applyConfirmTone(tone);
     document.getElementById('confirm-dialog-title').textContent = title || '';
@@ -42,19 +42,24 @@ function showConfirmDialog({ title, message, okText, cancelText, onConfirm, hide
     cancelBtn.textContent = cancelText || t('channels_cancel');
     cancelBtn.classList.toggle('hidden', !!hideCancel);
 
+    const okBtn = document.getElementById('confirm-dialog-ok');
     function cleanup() {
         overlay.classList.add('hidden');
         okBtn.removeEventListener('click', onOk);
-        cancelBtn.removeEventListener('click', onCancel);
+        cancelBtn.removeEventListener('click', onCancelClick);
         overlay.removeEventListener('click', onOverlayClick);
     }
     function onOk() { cleanup(); if (onConfirm) onConfirm(); }
-    function onCancel() { cleanup(); }
-    function onOverlayClick(e) { if (e.target === overlay) cleanup(); }
+    function onCancelClick() { cleanup(); if (onCancel) onCancel(); }
+    function onOverlayClick(e) {
+        if (e.target === overlay) {
+            cleanup();
+            if (onCancel) onCancel();
+        }
+    }
 
-    const okBtn = document.getElementById('confirm-dialog-ok');
     okBtn.addEventListener('click', onOk);
-    cancelBtn.addEventListener('click', onCancel);
+    cancelBtn.addEventListener('click', onCancelClick);
     overlay.addEventListener('click', onOverlayClick);
     overlay.classList.remove('hidden');
 }

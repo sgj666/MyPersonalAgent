@@ -31,10 +31,12 @@ const TW_PL_INTENSITY_FALLBACK = {
 
 let twPlClasses = [];
 let twPlSelected = '';
+let twPlSelectedIds = [];
 let twPlWeekStart = '';
 let twPlMode = 'week';
 let twPlTab = 'plan';
 let twPlWeek = null;
+let twPlGroup = null;
 let twPlPlans = [];
 let twPlProgressItems = [];
 let twPlLoadToken = 0;
@@ -137,6 +139,44 @@ function twPlClassName() {
     return cls ? (cls.name || '') : '';
 }
 
+function twPlIsMulti() {
+    return twPlSelectedIds.length > 1;
+}
+
+function twPlSelectedClasses() {
+    return twPlClasses.filter(c => twPlSelectedIds.includes(c.id));
+}
+
+function twPlSelectedNames() {
+    return twPlSelectedClasses().map(c => c.name || '').filter(Boolean);
+}
+
+function twPlBaseClassId() {
+    if (twPlIsMulti() && twPlGroup && twPlGroup.base_class_id) return twPlGroup.base_class_id;
+    return twPlSelected;
+}
+
+function twPlBaseClass() {
+    const id = twPlBaseClassId();
+    return twPlClasses.find(c => c.id === id) || null;
+}
+
+function twPlPlanTitle() {
+    if (twPlIsMulti()) {
+        return t('tw_pl_shared_title').replace('{classes}', twPlSelectedNames().join('、'));
+    }
+    const cls = twPlCurrentClass();
+    return cls ? (cls.name || '') : '';
+}
+
+function twPlNormalizeSelection() {
+    const order = twPlClasses.map(c => c.id);
+    const picked = order.filter(id => twPlSelectedIds.includes(id));
+    if (!picked.length && order.length) picked.push(order[0]);
+    twPlSelectedIds = picked;
+    twPlSelected = picked[0] || '';
+}
+
 function twPlCurrentPlan() {
     return twPlWeek && twPlWeek.plan ? twPlWeek.plan : null;
 }
@@ -233,14 +273,36 @@ function twPlCloseDialogs() {
 // ---------- classes & loading ----------
 
 function twPlSelect(id) {
-    if (twPlSelected === id) return;
-    twPlSelected = id;
+    if (!id) return;
+    const index = twPlSelectedIds.indexOf(id);
+    if (index >= 0) {
+        if (twPlSelectedIds.length <= 1) return;
+        twPlSelectedIds = twPlSelectedIds.filter(item => item !== id);
+    } else {
+        twPlSelectedIds = twPlSelectedIds.concat([id]);
+    }
+    twPlNormalizeSelection();
     twPlRenderClasses();
+    twPlSyncControls();
+    twPlLoadCurrent();
+}
+
+function twPlToggleAll() {
+    if (!twPlClasses.length) return;
+    const allIds = twPlClasses.map(c => c.id);
+    if (twPlSelectedIds.length === allIds.length) {
+        twPlSelectedIds = [allIds[0]];
+    } else {
+        twPlSelectedIds = allIds.slice();
+    }
+    twPlNormalizeSelection();
+    twPlRenderClasses();
+    twPlSyncControls();
     twPlLoadCurrent();
 }
 
 function twPlSyncControls() {
-    const enabled = !!twPlSelected;
+    const enabled = twPlSelectedIds.length > 0;
     ['plan-add-lesson', 'plan-from-tt', 'plan-copy-prev', 'plan-review-btn',
         'plan-from-progress', 'plan-carry-next', 'plan-save-head'].forEach(id => {
         const el = document.getElementById(id);
@@ -255,13 +317,12 @@ function twPlLoadClasses() {
         .then(data => {
             if (token !== twPlLoadToken) return;
             twPlClasses = Array.isArray(data.classes) ? data.classes : [];
-            if (!twPlClasses.some(c => c.id === twPlSelected)) {
-                twPlSelected = twPlClasses.length ? twPlClasses[0].id : '';
-            }
+            twPlNormalizeSelection();
             twPlRenderClasses();
             twPlSyncControls();
-            if (!twPlSelected) {
+            if (!twPlSelectedIds.length) {
                 twPlWeek = null;
+                twPlGroup = null;
                 twPlRenderWeekHeader();
                 twPlRenderNoClass();
                 return;
@@ -276,6 +337,7 @@ function twPlLoadClasses() {
 }
 
 function twPlRenderClasses() {
+    twPlRenderSharedBanner();
     const list = document.getElementById('plan-classes');
     if (!list) return;
     if (!twPlClasses.length) {
@@ -284,21 +346,122 @@ function twPlRenderClasses() {
             + `<button type="button" class="tw-btn" onclick="navigateTo('classes')">${escapeHtml(t('tw_cls_new'))}</button></div>`;
         return;
     }
-    list.innerHTML = twPlClasses.map(cls => {
+    const allSelected = twPlSelectedIds.length === twPlClasses.length;
+    const allPill = twPlClasses.length > 1
+        ? `<div class="tw-acad-item tw-pl-all-item${allSelected ? ' is-active' : ''}">
+            <button type="button" class="tw-acad-item-main" onclick="twPlToggleAll()"
+                    aria-pressed="${allSelected ? 'true' : 'false'}">
+                <i class="fas ${allSelected ? 'fa-check' : 'fa-layer-group'} tw-acad-check${allSelected ? '' : ' is-off'}" aria-hidden="true"></i>
+                <b>${escapeHtml(t('tw_pl_all_classes'))}</b>
+            </button>
+        </div>`
+        : '';
+    list.innerHTML = allPill + twPlClasses.map(cls => {
         const meta = [cls.grade, cls.subject, cls.room].filter(Boolean).join(' · ');
-        return `<div class="tw-acad-item${cls.id === twPlSelected ? ' is-active' : ''}">
-            <button type="button" class="tw-acad-item-main" onclick="twPlSelect('${twAcadAttr(cls.id)}')">
+        const selected = twPlSelectedIds.includes(cls.id);
+        return `<div class="tw-acad-item${selected ? ' is-active' : ''}">
+            <button type="button" class="tw-acad-item-main" onclick="twPlSelect('${twAcadAttr(cls.id)}')"
+                    aria-pressed="${selected ? 'true' : 'false'}">
+                <i class="fas ${selected ? 'fa-check' : 'fa-circle'} tw-acad-check${selected ? '' : ' is-off'}" aria-hidden="true"></i>
                 <b>${escapeHtml(cls.name || '')}</b>${meta ? `<small>${escapeHtml(meta)}</small>` : ''}
             </button>
         </div>`;
     }).join('');
 }
 
+function twPlRenderSharedBanner() {
+    const shared = document.getElementById('plan-shared-banner');
+    const diff = document.getElementById('plan-diff-banner');
+    if (!shared || !diff) return;
+    if (!twPlIsMulti()) {
+        shared.classList.add('hidden');
+        shared.innerHTML = '';
+        diff.classList.add('hidden');
+        diff.textContent = '';
+        return;
+    }
+    const names = twPlSelectedNames();
+    shared.classList.remove('hidden');
+    shared.innerHTML = `<i class="fas fa-people-group" aria-hidden="true"></i>`
+        + `<span>${escapeHtml(t('tw_pl_shared_hint')
+            .replace('{n}', String(names.length))
+            .replace('{classes}', names.join('、')))}</span>`;
+    if (twPlMode === 'week' && twPlGroup && twPlGroup.has_diff) {
+        const base = twPlBaseClass();
+        const diffNames = twPlSelectedClasses()
+            .filter(c => (twPlGroup.different_class_ids || []).includes(c.id))
+            .map(c => c.name || '');
+        const emptyNames = twPlSelectedClasses()
+            .filter(c => (twPlGroup.empty_class_ids || []).includes(c.id))
+            .map(c => c.name || '');
+        let text = t('tw_pl_diff_hint')
+            .replace('{base}', base ? (base.name || '') : '')
+            .replace('{diff}', diffNames.join('、') || '—');
+        text = text.replace('{empty}', emptyNames.length
+            ? t('tw_pl_diff_empty').replace('{classes}', emptyNames.join('、'))
+            : '');
+        diff.classList.remove('hidden');
+        diff.textContent = text;
+    } else {
+        diff.classList.add('hidden');
+        diff.textContent = '';
+    }
+}
+
+function twPlGroupOverwriteMessage(group) {
+    const baseId = group && group.base_class_id;
+    const base = twPlClasses.find(c => c.id === baseId) || null;
+    const diffNames = twPlSelectedClasses()
+        .filter(c => group && (group.different_class_ids || []).includes(c.id))
+        .map(c => c.name || '');
+    return t('tw_pl_overwrite_msg')
+        .replace('{base}', base ? (base.name || '') : '')
+        .replace('{diff}', diffNames.join('、') || '—');
+}
+
+function twPlOverwriteMessage() {
+    return twPlGroupOverwriteMessage(twPlGroup);
+}
+
+function twPlConfirmGroupOverwrite(group, titleKey) {
+    return new Promise(resolve => {
+        showConfirmDialog({
+            title: t(titleKey || 'tw_pl_overwrite_title'),
+            message: twPlGroupOverwriteMessage(group),
+            okText: t('tw_pl_overwrite_ok'),
+            cancelText: t('tw_cancel'),
+            tone: 'danger',
+            onConfirm: () => resolve(true),
+            onCancel: () => resolve(false),
+        });
+    });
+}
+
+function twPlConfirmIfDiff(titleKey) {
+    return new Promise(resolve => {
+        if (!twPlIsMulti() || !twPlGroup || !twPlGroup.has_diff) {
+            resolve(true);
+            return;
+        }
+        showConfirmDialog({
+            title: t(titleKey || 'tw_pl_overwrite_title'),
+            message: twPlOverwriteMessage(),
+            okText: t('tw_pl_overwrite_ok'),
+            cancelText: t('tw_cancel'),
+            tone: 'danger',
+            onConfirm: () => resolve(true),
+            onCancel: () => resolve(false),
+        });
+    });
+}
+
 function twPlRenderNoClass(err) {
     const body = document.getElementById('plan-week-body');
     const overview = document.getElementById('plan-overview-body');
     twPlWeek = null;
+    twPlGroup = null;
     twPlPlans = [];
+    twPlRenderSharedBanner();
     if (body) {
         body.innerHTML = err
             ? `<div class="tw-empty"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i>`
@@ -313,20 +476,77 @@ function twPlRenderNoClass(err) {
 }
 
 function twPlLoadCurrent() {
-    if (!twPlSelected) {
+    if (!twPlSelectedIds.length) {
         twPlRenderNoClass();
         return Promise.resolve();
     }
     return twPlMode === 'overview' ? twPlLoadOverview() : twPlLoadWeek();
 }
 
+function twPlGroupUrl(weekStart) {
+    return '/api/teaching/plans/group?class_ids='
+        + encodeURIComponent(twPlSelectedIds.join(','))
+        + '&week_start=' + encodeURIComponent(weekStart || twPlWeekStart);
+}
+
+function twPlUnionSlots(entries) {
+    const seen = new Set();
+    const slots = [];
+    (entries || []).forEach(entry => {
+        (entry.slots || []).forEach(slot => {
+            const day = Number(slot.day) || 1;
+            const period = slot.period == null ? null : Number(slot.period);
+            const key = period != null
+                ? `d${day}p${period}`
+                : `d${day}t${slot.time_label || ''}`;
+            if (seen.has(key)) return;
+            seen.add(key);
+            slots.push({ ...slot, day: day, period: period });
+        });
+    });
+    slots.sort((a, b) => (a.day - b.day)
+        || ((a.period == null ? 99 : a.period) - (b.period == null ? 99 : b.period)));
+    return slots;
+}
+
 function twPlLoadWeek() {
     const token = ++twPlLoadToken;
+    if (!twPlSelectedIds.length) return Promise.resolve();
     const cls = twPlCurrentClass();
     if (!cls) return Promise.resolve();
     const body = document.getElementById('plan-week-body');
     if (body) body.innerHTML = `<div class="tw-loading">${escapeHtml(t('tw_loading'))}</div>`;
     twAcadStatus('plan-status', '');
+    if (twPlIsMulti()) {
+        return twAcadJSON(twPlGroupUrl(twPlWeekStart))
+            .then(data => {
+                if (token !== twPlLoadToken) return;
+                twPlGroup = data;
+                const entries = Array.isArray(data.classes) ? data.classes : [];
+                const baseEntry = entries.find(entry => entry.class_id === data.base_class_id)
+                    || entries[0] || {};
+                twPlWeek = {
+                    plan: data.base_plan || baseEntry.plan || null,
+                    week_start: data.week_start || twPlWeekStart,
+                    week_end: data.week_end || twAcadAddDays(twPlWeekStart, 6),
+                    slots: twPlUnionSlots(entries),
+                    progress: Array.isArray(baseEntry.progress) ? baseEntry.progress : [],
+                };
+                twPlWeekStart = twPlWeek.week_start;
+                twPlRenderWeekHeader();
+                twPlRenderWeekBody();
+            })
+            .catch(err => {
+                if (token !== twPlLoadToken) return;
+                twAcadFail('plan-status', err);
+                if (body) {
+                    body.innerHTML = `<div class="tw-empty"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i>`
+                        + `<p>${escapeHtml(t('tw_load_failed'))}</p>`
+                        + `<button type="button" class="tw-btn" onclick="twPlLoadWeek()">${escapeHtml(t('tw_retry'))}</button></div>`;
+                }
+            });
+    }
+    twPlGroup = null;
     const url = '/api/teaching/plans/week?class_id=' + encodeURIComponent(cls.id)
         + '&week_start=' + encodeURIComponent(twPlWeekStart);
     return twAcadJSON(url)
@@ -358,15 +578,18 @@ function twPlLoadOverview() {
     const token = ++twPlLoadToken;
     const cls = twPlCurrentClass();
     const body = document.getElementById('plan-overview-body') || document.getElementById('plan-week-body');
-    if (!cls) {
+    if (!twPlSelectedIds.length || !cls) {
         twPlRenderNoClass();
         return Promise.resolve();
     }
     if (body) body.innerHTML = `<div class="tw-loading">${escapeHtml(t('tw_loading'))}</div>`;
     twAcadStatus('plan-status', '');
     const from = twAcadAddDays(twPlWeekStart, -7);
-    const url = '/api/teaching/plans?class_id=' + encodeURIComponent(cls.id)
-        + '&from=' + encodeURIComponent(from) + '&weeks=9';
+    const url = twPlIsMulti()
+        ? '/api/teaching/plans?class_ids=' + encodeURIComponent(twPlSelectedIds.join(','))
+            + '&from=' + encodeURIComponent(from) + '&weeks=9'
+        : '/api/teaching/plans?class_id=' + encodeURIComponent(cls.id)
+            + '&from=' + encodeURIComponent(from) + '&weeks=9';
     return twAcadJSON(url)
         .then(data => {
             if (token !== twPlLoadToken) return;
@@ -406,15 +629,15 @@ function twPlRenderWeekHeader() {
     if (notes) notes.value = plan ? (plan.notes || '') : '';
     const printHead = document.getElementById('plan-print-head');
     if (printHead) {
-        const cls = twPlCurrentClass();
         const meta = [twPlFormatRange(twPlWeekStart), twPlWeekRangeLabel(twPlWeekStart),
             twPlTypeLabel(twPlCurrentType())].filter(Boolean).join(' · ');
-        printHead.innerHTML = `<h2>${escapeHtml(cls ? cls.name : '')} · ${escapeHtml(t('tw_pl_title'))}</h2>`
+        printHead.innerHTML = `<h2>${escapeHtml(twPlPlanTitle())} · ${escapeHtml(t('tw_pl_title'))}</h2>`
             + `<p>${escapeHtml(meta)}</p>`
             + (plan && plan.theme ? `<p><b>${escapeHtml(t('tw_pl_theme'))}：</b>${escapeHtml(plan.theme)}</p>` : '')
             + (plan && plan.goals ? `<p><b>${escapeHtml(t('tw_pl_goals'))}：</b>${escapeHtml(plan.goals)}</p>` : '')
             + (plan && plan.notes ? `<p><b>${escapeHtml(t('tw_pl_notes'))}：</b>${escapeHtml(plan.notes)}</p>` : '');
     }
+    twPlRenderSharedBanner();
 }
 
 function twPlRenderWeekNav() {
@@ -465,12 +688,66 @@ function twPlSetWeekType(type) {
     return twPlSaveHeader(type);
 }
 
-function twPlSaveHeader(overrideType) {
-    if (!twPlSelected) return Promise.resolve();
+function twPlLessonPayload(lessons) {
+    return (lessons || []).map((item, index) => ({
+        day: Number(item.day) || 1,
+        period: item.period == null || item.period === '' ? null : Number(item.period),
+        time_label: item.time_label || '',
+        kind: item.kind || 'new',
+        topic: item.topic || '',
+        objectives: item.objectives || '',
+        key_points: item.key_points || '',
+        activities: item.activities || '',
+        homework: item.homework || '',
+        resources: item.resources || '',
+        status: item.status || 'planned',
+        order: item.order != null ? Number(item.order) : index + 1,
+    }));
+}
+
+function twPlBaseLessons() {
+    const plan = twPlCurrentPlan();
+    return plan && Array.isArray(plan.lessons) ? plan.lessons.map(item => ({ ...item })) : [];
+}
+
+function twPlApplyWeek(weekStart, planFields, lessons) {
+    const plan = twPlCurrentPlan();
+    const fields = planFields || {};
+    const pick = (key, fallback) => (fields[key] !== undefined ? fields[key] : fallback);
+    return twAcadJSON('/api/teaching/plans/apply', 'POST', {
+        class_ids: twPlSelectedIds.slice(),
+        week_start: weekStart || twPlWeekStart,
+        week_type: pick('week_type', plan ? (plan.week_type || 'normal') : 'normal'),
+        theme: pick('theme', plan ? (plan.theme || '') : ''),
+        goals: pick('goals', plan ? (plan.goals || '') : ''),
+        notes: pick('notes', plan ? (plan.notes || '') : ''),
+        lessons: twPlLessonPayload(lessons),
+    });
+}
+
+function twPlApplyPlan(planFields, lessons) {
+    return twPlApplyWeek(twPlWeekStart, planFields, lessons);
+}
+
+async function twPlSaveHeader(overrideType) {
+    if (!twPlSelectedIds.length) return;
     const type = overrideType || twPlCurrentType();
     const theme = (document.getElementById('plan-theme') || {}).value || '';
     const goals = (document.getElementById('plan-goals') || {}).value || '';
     const notes = (document.getElementById('plan-notes') || {}).value || '';
+    if (twPlIsMulti()) {
+        if (!(await twPlConfirmIfDiff('tw_pl_overwrite_title'))) return;
+        twAcadStatus('plan-status', t('tw_saving'));
+        try {
+            await twPlApplyPlan({ week_type: type, theme: theme, goals: goals, notes: notes },
+                twPlBaseLessons());
+            await twPlLoadCurrent();
+            twAcadStatus('plan-status', t('tw_pl_saved'));
+        } catch (err) {
+            twAcadFail('plan-status', err);
+        }
+        return;
+    }
     twAcadStatus('plan-status', t('tw_saving'));
     return twAcadJSON('/api/teaching/plans', 'POST', {
         class_id: twPlSelected,
@@ -498,7 +775,7 @@ function twPlSummaryRow(labelKey, fallback, value) {
 function twPlRenderWeekBody() {
     const body = document.getElementById('plan-week-body');
     if (!body) return;
-    if (!twPlSelected) {
+    if (!twPlSelectedIds.length) {
         twPlRenderNoClass();
         return;
     }
@@ -691,7 +968,7 @@ function twPlLessonFormFields() {
 
 async function twPlSubmitLesson(event) {
     if (event) event.preventDefault();
-    if (!twPlSelected) return;
+    if (!twPlSelectedIds.length) return;
     const id = document.getElementById('plan-lesson-id').value;
     const fields = twPlLessonFormFields();
     if (!fields.topic) {
@@ -711,7 +988,22 @@ async function twPlSubmitLesson(event) {
     twPlBusy = true;
     twAcadStatus('plan-lesson-dialog-status', t('tw_saving'));
     try {
-        if (id) {
+        if (twPlIsMulti()) {
+            if (!(await twPlConfirmIfDiff('tw_pl_overwrite_title'))) {
+                twAcadStatus('plan-lesson-dialog-status', '');
+                return;
+            }
+            const lessons = twPlBaseLessons();
+            if (id) {
+                const index = lessons.findIndex(item => item.id === id);
+                if (index < 0) throw new Error(t('tw_load_failed'));
+                lessons[index] = { ...lessons[index], ...fields };
+            } else {
+                const order = lessons.reduce((max, item) => Math.max(max, Number(item.order) || 0), 0) + 1;
+                lessons.push({ ...fields, order: order });
+            }
+            await twPlApplyPlan(null, lessons);
+        } else if (id) {
             await twAcadJSON('/api/teaching/plans/lessons', 'PATCH', { id: id, ...fields });
         } else {
             await twAcadJSON('/api/teaching/plans/lessons', 'POST', {
@@ -728,12 +1020,10 @@ async function twPlSubmitLesson(event) {
     }
 }
 
-function twPlDuplicateLesson(id) {
+async function twPlDuplicateLesson(id) {
     const lesson = twPlFindLesson(id);
-    if (!lesson || !twPlSelected) return;
+    if (!lesson || !twPlSelectedIds.length) return;
     const copy = {
-        class_id: twPlSelected,
-        week_start: twPlWeekStart,
         day: lesson.day,
         period: lesson.period,
         time_label: lesson.time_label,
@@ -746,8 +1036,25 @@ function twPlDuplicateLesson(id) {
         resources: lesson.resources,
         status: 'planned',
     };
+    if (twPlIsMulti()) {
+        if (!(await twPlConfirmIfDiff('tw_pl_overwrite_title'))) return;
+        const lessons = twPlBaseLessons();
+        const order = lessons.reduce((max, item) => Math.max(max, Number(item.order) || 0), 0) + 1;
+        lessons.push({ ...copy, order: order });
+        twAcadStatus('plan-status', t('tw_saving'));
+        try {
+            await twPlApplyPlan(null, lessons);
+            await twPlLoadCurrent();
+            twAcadStatus('plan-status', t('tw_pl_saved'));
+        } catch (err) {
+            twAcadFail('plan-status', err);
+        }
+        return;
+    }
     twAcadStatus('plan-status', t('tw_saving'));
-    twAcadJSON('/api/teaching/plans/lessons', 'POST', copy)
+    twAcadJSON('/api/teaching/plans/lessons', 'POST', {
+        class_id: twPlSelected, week_start: twPlWeekStart, ...copy,
+    })
         .then(() => twPlLoadCurrent())
         .then(() => twAcadStatus('plan-status', t('tw_pl_saved')))
         .catch(err => twAcadFail('plan-status', err));
@@ -756,15 +1063,23 @@ function twPlDuplicateLesson(id) {
 function twPlDeleteLesson(id) {
     const lesson = twPlFindLesson(id);
     if (!lesson) return;
+    const diff = twPlIsMulti() && twPlGroup && twPlGroup.has_diff;
+    let message = t('tw_pl_delete_msg').replace('{topic}', lesson.topic || t('tw_pl_topic_empty'));
+    if (diff) message += ' ' + twPlOverwriteMessage();
     showConfirmDialog({
         title: t('tw_pl_delete_title'),
-        message: t('tw_pl_delete_msg').replace('{topic}', lesson.topic || t('tw_pl_topic_empty')),
+        message: message,
         okText: t('tw_delete'),
         cancelText: t('tw_cancel'),
         tone: 'danger',
         onConfirm: async () => {
             try {
-                await twAcadJSON('/api/teaching/plans/lessons', 'DELETE', { id: id });
+                if (twPlIsMulti()) {
+                    const lessons = twPlBaseLessons().filter(item => item.id !== id);
+                    await twPlApplyPlan(null, lessons);
+                } else {
+                    await twAcadJSON('/api/teaching/plans/lessons', 'DELETE', { id: id });
+                }
                 await twPlLoadCurrent();
             } catch (err) {
                 twAcadFail('plan-status', err);
@@ -776,7 +1091,14 @@ function twPlDeleteLesson(id) {
 async function twPlToggleStatus(id, status) {
     if (!twPlFindLesson(id) || !TW_PL_STATUSES.includes(status)) return;
     try {
-        await twAcadJSON('/api/teaching/plans/lessons', 'PATCH', { id: id, status: status });
+        if (twPlIsMulti()) {
+            if (!(await twPlConfirmIfDiff('tw_pl_overwrite_title'))) return;
+            const lessons = twPlBaseLessons().map(item =>
+                item.id === id ? { ...item, status: status } : item);
+            await twPlApplyPlan(null, lessons);
+        } else {
+            await twAcadJSON('/api/teaching/plans/lessons', 'PATCH', { id: id, status: status });
+        }
         await twPlLoadCurrent();
     } catch (err) {
         twAcadFail('plan-status', err);
@@ -808,13 +1130,21 @@ async function twPlSubmitMove(event) {
         twAcadStatus('plan-move-status', t('tw_pl_bad_period'), true);
         return;
     }
+    const timeLabel = document.getElementById('plan-move-time').value.trim();
     try {
-        await twAcadJSON('/api/teaching/plans/lessons/move', 'POST', {
-            id: id,
-            day: day,
-            period: period,
-            time_label: document.getElementById('plan-move-time').value.trim(),
-        });
+        if (twPlIsMulti()) {
+            if (!(await twPlConfirmIfDiff('tw_pl_overwrite_title'))) return;
+            const lessons = twPlBaseLessons().map(item => item.id === id
+                ? { ...item, day: day, period: period, time_label: timeLabel } : item);
+            await twPlApplyPlan(null, lessons);
+        } else {
+            await twAcadJSON('/api/teaching/plans/lessons/move', 'POST', {
+                id: id,
+                day: day,
+                period: period,
+                time_label: timeLabel,
+            });
+        }
         twPlCloseDialogs();
         await twPlLoadCurrent();
         twAcadStatus('plan-status', t('tw_pl_saved'));
@@ -826,31 +1156,108 @@ async function twPlSubmitMove(event) {
 // ---------- toolbar actions ----------
 
 async function twPlFromTimetable() {
-    if (!twPlSelected) return;
+    if (!twPlSelectedIds.length) return;
+    if (!twPlIsMulti()) {
+        twAcadStatus('plan-status', t('tw_pl_generating'));
+        try {
+            const data = await twAcadJSON('/api/teaching/plans/from-timetable', 'POST', {
+                class_id: twPlSelected,
+                week_start: twPlWeekStart,
+            });
+            await twPlLoadCurrent();
+            const added = Number(data.added) || 0;
+            const skipped = Number(data.skipped) || 0;
+            const msg = added
+                ? t('tw_pl_from_tt_result').replace('{n}', String(added))
+                : (skipped ? t('tw_pl_from_tt_skipped').replace('{n}', String(skipped))
+                    : t('tw_pl_from_tt_none'));
+            twAcadStatus('plan-status', msg);
+        } catch (err) {
+            twAcadFail('plan-status', err);
+        }
+        return;
+    }
     twAcadStatus('plan-status', t('tw_pl_generating'));
     try {
-        const data = await twAcadJSON('/api/teaching/plans/from-timetable', 'POST', {
-            class_id: twPlSelected,
-            week_start: twPlWeekStart,
+        let group = twPlGroup;
+        if (!group || group.week_start !== twPlWeekStart) {
+            group = await twAcadJSON(twPlGroupUrl(twPlWeekStart));
+            twPlGroup = group;
+        }
+        const slots = twPlUnionSlots(group.classes || []);
+        if (!slots.length) {
+            twAcadStatus('plan-status', t('tw_pl_from_tt_none'));
+            return;
+        }
+        const lessons = twPlBaseLessons();
+        const taken = new Set(lessons
+            .filter(item => item.period != null && item.period !== '')
+            .map(item => `${Number(item.day) || 1}-${Number(item.period)}`));
+        let order = lessons.reduce((max, item) => Math.max(max, Number(item.order) || 0), 0);
+        let added = 0;
+        let skipped = 0;
+        slots.forEach(slot => {
+            const key = `${slot.day}-${slot.period}`;
+            if (taken.has(key)) {
+                skipped += 1;
+                return;
+            }
+            order += 1;
+            lessons.push({
+                day: slot.day,
+                period: slot.period,
+                time_label: slot.time_label || '',
+                kind: 'new',
+                topic: '',
+                objectives: '',
+                key_points: '',
+                activities: '',
+                homework: '',
+                resources: '',
+                status: 'planned',
+                order: order,
+            });
+            taken.add(key);
+            added += 1;
         });
+        if (!added) {
+            twAcadStatus('plan-status', t('tw_pl_from_tt_skipped').replace('{n}', String(skipped)));
+            return;
+        }
+        if (!(await twPlConfirmIfDiff('tw_pl_overwrite_title'))) {
+            twAcadStatus('plan-status', '');
+            return;
+        }
+        await twPlApplyPlan(null, lessons);
         await twPlLoadCurrent();
-        const added = Number(data.added) || 0;
-        const skipped = Number(data.skipped) || 0;
-        const msg = added
-            ? t('tw_pl_from_tt_result').replace('{n}', String(added))
-            : (skipped ? t('tw_pl_from_tt_skipped').replace('{n}', String(skipped))
-                : t('tw_pl_from_tt_none'));
-        twAcadStatus('plan-status', msg);
+        twAcadStatus('plan-status', t('tw_pl_from_tt_result').replace('{n}', String(added)));
     } catch (err) {
         twAcadFail('plan-status', err);
     }
 }
 
 function twPlCopyPrev() {
-    if (!twPlSelected) return;
+    if (!twPlSelectedIds.length) return;
     const from = twAcadAddDays(twPlWeekStart, -7);
     const plan = twPlCurrentPlan();
     const hasLessons = !!(plan && Array.isArray(plan.lessons) && plan.lessons.length);
+    if (twPlIsMulti()) {
+        const diff = twPlGroup && twPlGroup.has_diff;
+        if (!hasLessons && !diff) return twPlDoCopyPrevMulti(from);
+        let message = hasLessons
+            ? t('tw_pl_copy_overwrite_msg').replace('{n}', String(plan.lessons.length))
+            : twPlOverwriteMessage();
+        if (hasLessons && diff) message += ' ' + twPlOverwriteMessage();
+        showConfirmDialog({
+            title: t('tw_pl_copy_prev'),
+            message: message,
+            okText: t(hasLessons ? 'tw_pl_copy_overwrite' : 'tw_pl_overwrite_ok'),
+            cancelText: t('tw_cancel'),
+            tone: 'danger',
+            onConfirm: () => twPlDoCopyPrevMulti(from),
+        });
+        return;
+    }
     if (hasLessons) {
         showConfirmDialog({
             title: t('tw_pl_copy_prev'),
@@ -863,6 +1270,35 @@ function twPlCopyPrev() {
         return;
     }
     return twPlDoCopyPrev(from, false);
+}
+
+async function twPlDoCopyPrevMulti(from) {
+    twAcadStatus('plan-status', t('tw_saving'));
+    try {
+        const group = await twAcadJSON(twPlGroupUrl(from));
+        const entries = Array.isArray(group.classes) ? group.classes : [];
+        const baseEntry = entries.find(entry => entry.class_id === group.base_class_id)
+            || entries[0] || {};
+        const source = group.base_plan || baseEntry.plan || null;
+        if (!source) {
+            twAcadStatus('plan-status', t('tw_pl_no_prev'), true);
+            return;
+        }
+        const lessons = (source.lessons || []).map(item => ({ ...item, status: 'planned' }));
+        await twPlApplyPlan({
+            week_type: source.week_type || 'normal',
+            theme: source.theme || '',
+            goals: source.goals || '',
+            notes: source.notes || '',
+        }, lessons);
+        await twPlLoadCurrent();
+        twAcadStatus('plan-status', t('tw_pl_copy_result')
+            .replace('{n}', String(lessons.length)));
+    } catch (err) {
+        const message = (err && err.message) || '';
+        twAcadStatus('plan-status', /not found/i.test(message)
+            ? t('tw_pl_no_prev') : message || t('tw_save_failed'), true);
+    }
 }
 
 async function twPlDoCopyPrev(from, overwrite) {
@@ -887,8 +1323,11 @@ async function twPlDoCopyPrev(from, overwrite) {
 }
 
 async function twPlCarryNext() {
-    if (!twPlSelected) return;
+    if (!twPlSelectedIds.length) return;
     const next = twAcadAddDays(twPlWeekStart, 7);
+    if (twPlIsMulti()) {
+        return twPlCarryNextMulti(next);
+    }
     twAcadStatus('plan-status', t('tw_saving'));
     try {
         const data = await twAcadJSON('/api/teaching/plans/carry-over', 'POST', {
@@ -896,6 +1335,68 @@ async function twPlCarryNext() {
         });
         await twPlLoadCurrent();
         const carried = Number(data.carried) || 0;
+        twAcadStatus('plan-status', carried
+            ? t('tw_pl_carry_result').replace('{n}', String(carried))
+            : t('tw_pl_carry_none'));
+    } catch (err) {
+        const message = (err && err.message) || '';
+        twAcadStatus('plan-status', /not found/i.test(message)
+            ? t('tw_pl_no_plan_week') : message || t('tw_save_failed'), true);
+    }
+}
+
+async function twPlCarryNextMulti(next) {
+    const current = twPlCurrentPlan();
+    if (!current) {
+        twAcadStatus('plan-status', t('tw_pl_no_plan_week'), true);
+        return;
+    }
+    twAcadStatus('plan-status', t('tw_saving'));
+    try {
+        const nextGroup = await twAcadJSON(twPlGroupUrl(next));
+        const entries = Array.isArray(nextGroup.classes) ? nextGroup.classes : [];
+        const baseEntry = entries.find(entry => entry.class_id === nextGroup.base_class_id)
+            || entries[0] || {};
+        const targetPlan = nextGroup.base_plan || baseEntry.plan || null;
+        const targetLessons = targetPlan && Array.isArray(targetPlan.lessons)
+            ? targetPlan.lessons.map(item => ({ ...item })) : [];
+        const sourceLessons = twPlBaseLessons();
+        const carryKey = item => [
+            item.topic || '', item.kind || 'new', Number(item.day) || 1,
+            item.period == null ? '' : Number(item.period), item.time_label || '',
+        ].join('\u0001');
+        const existing = new Set(targetLessons.map(carryKey));
+        let order = targetLessons.reduce((max, item) => Math.max(max, Number(item.order) || 0), 0);
+        let carried = 0;
+        sourceLessons.forEach(item => {
+            if (item.status === 'done') return;
+            const key = carryKey(item);
+            if (existing.has(key)) {
+                item.status = 'carried';
+                return;
+            }
+            order += 1;
+            targetLessons.push({ ...item, status: 'planned', order: order });
+            existing.add(key);
+            item.status = 'carried';
+            carried += 1;
+        });
+        if ((twPlGroup && twPlGroup.has_diff) || nextGroup.has_diff) {
+            const confirmGroup = (twPlGroup && twPlGroup.has_diff) ? twPlGroup : nextGroup;
+            if (!(await twPlConfirmGroupOverwrite(confirmGroup, 'tw_pl_overwrite_title'))) {
+                twAcadStatus('plan-status', '');
+                return;
+            }
+        }
+        await twPlApplyPlan(null, sourceLessons);
+        const targetFields = targetPlan ? {
+            week_type: targetPlan.week_type || 'normal',
+            theme: targetPlan.theme || '',
+            goals: targetPlan.goals || '',
+            notes: targetPlan.notes || '',
+        } : { week_type: 'normal', theme: '', goals: '', notes: '' };
+        await twPlApplyWeek(next, targetFields, targetLessons);
+        await twPlLoadCurrent();
         twAcadStatus('plan-status', carried
             ? t('tw_pl_carry_result').replace('{n}', String(carried))
             : t('tw_pl_carry_none'));
@@ -958,9 +1459,12 @@ function twPlOpenReviewDialog() {
     const existing = plan && Array.isArray(plan.lessons) ? plan.lessons.length : 0;
     const note = document.getElementById('plan-review-note');
     if (note) {
-        note.textContent = existing
-            ? t('tw_pl_review_replace_note').replace('{n}', String(existing))
-            : '';
+        const parts = [];
+        if (existing) parts.push(t('tw_pl_review_replace_note').replace('{n}', String(existing)));
+        if (twPlIsMulti()) {
+            parts.push(t('tw_pl_review_multi_note').replace('{n}', String(twPlSelectedIds.length)));
+        }
+        note.textContent = parts.join(' ');
     }
     twAcadStatus('plan-review-status', '');
     document.getElementById('plan-review-dialog').classList.remove('hidden');
@@ -989,6 +1493,42 @@ async function twPlSubmitReview(event) {
         twAcadStatus('plan-review-status', t('tw_pl_bad_duration'), true);
         return;
     }
+    const intensity = document.getElementById('plan-review-intensity').value;
+    const kind = document.getElementById('plan-review-kind').value;
+    if (twPlIsMulti()) {
+        if (!(await twPlConfirmIfDiff('tw_pl_overwrite_title'))) {
+            twAcadStatus('plan-review-status', '');
+            return;
+        }
+        twAcadStatus('plan-review-status', t('tw_pl_generating'));
+        try {
+            const baseId = twPlBaseClassId() || twPlSelected;
+            const data = await twAcadJSON('/api/teaching/plans/review-week', 'POST', {
+                class_id: baseId,
+                week_start: twPlWeekStart,
+                topics: topics,
+                count: count,
+                duration: duration,
+                intensity: intensity,
+                kind: kind,
+            });
+            const generated = data.plan || {};
+            const lessons = (data.lessons || generated.lessons || []).map(item => ({ ...item }));
+            await twPlApplyPlan({
+                week_type: generated.week_type || 'review',
+                theme: generated.theme || '',
+                goals: generated.goals || '',
+                notes: generated.notes || '',
+            }, lessons);
+            twPlCloseDialogs();
+            await twPlLoadCurrent();
+            twAcadStatus('plan-status', t('tw_pl_review_result')
+                .replace('{n}', String(lessons.length)));
+        } catch (err) {
+            twAcadFail('plan-review-status', err);
+        }
+        return;
+    }
     twAcadStatus('plan-review-status', t('tw_pl_generating'));
     try {
         const data = await twAcadJSON('/api/teaching/plans/review-week', 'POST', {
@@ -997,8 +1537,8 @@ async function twPlSubmitReview(event) {
             topics: topics,
             count: count,
             duration: duration,
-            intensity: document.getElementById('plan-review-intensity').value,
-            kind: document.getElementById('plan-review-kind').value,
+            intensity: intensity,
+            kind: kind,
         });
         twPlCloseDialogs();
         await twPlLoadCurrent();
@@ -1016,7 +1556,8 @@ function twPlOpenProgressDialog() {
     const list = document.getElementById('plan-progress-list');
     if (list) list.innerHTML = `<div class="tw-loading">${escapeHtml(t('tw_loading'))}</div>`;
     document.getElementById('plan-progress-dialog').classList.remove('hidden');
-    twAcadJSON('/api/teaching/progress?class_id=' + encodeURIComponent(twPlSelected))
+    twAcadJSON('/api/teaching/progress?class_id='
+        + encodeURIComponent(twPlBaseClassId() || twPlSelected))
         .then(data => {
             twPlProgressItems = Array.isArray(data.items) ? data.items : [];
             twPlRenderProgressPicker();
@@ -1075,26 +1616,87 @@ function twPlPickProgressTopic(id) {
 
 // ---------- multi-week overview ----------
 
+function twPlPlanEmpty(plan) {
+    if (!plan) return true;
+    const lessons = Array.isArray(plan.lessons) ? plan.lessons : [];
+    return (plan.week_type || 'normal') === 'normal'
+        && !String(plan.theme || '').trim()
+        && !String(plan.goals || '').trim()
+        && !String(plan.notes || '').trim()
+        && !lessons.length;
+}
+
+function twPlPlanSignature(plan) {
+    if (twPlPlanEmpty(plan)) return '';
+    const lessons = (plan.lessons || []).slice().map(item => [
+        Number(item.day) || 1,
+        item.period == null ? -1 : Number(item.period),
+        item.time_label || '',
+        item.kind || 'new',
+        item.topic || '',
+        item.objectives || '',
+        item.key_points || '',
+        item.activities || '',
+        item.homework || '',
+        item.resources || '',
+        item.status || 'planned',
+        Number(item.order) || 0,
+    ]).sort((a, b) => {
+        for (let i = 0; i < a.length; i += 1) {
+            if (a[i] < b[i]) return -1;
+            if (a[i] > b[i]) return 1;
+        }
+        return 0;
+    }).map(parts => parts.join('\u0001')).join('\u0002');
+    return [plan.week_type || 'normal', plan.theme || '', plan.goals || '',
+        plan.notes || '', lessons].join('\u0003');
+}
+
 function twPlRenderOverview() {
     const body = document.getElementById('plan-overview-body');
     if (!body) return;
-    const cls = twPlCurrentClass();
-    if (!cls) {
+    twPlRenderSharedBanner();
+    if (!twPlSelectedIds.length) {
         twPlRenderNoClass();
         return;
     }
-    const byWeek = new Map(twPlPlans.map(plan => [plan.week_start, plan]));
+    const selected = twPlSelectedClasses();
+    const byWeek = new Map();
+    twPlPlans.forEach(plan => {
+        if (!byWeek.has(plan.week_start)) byWeek.set(plan.week_start, new Map());
+        byWeek.get(plan.week_start).set(plan.class_id, plan);
+    });
     const start = twAcadAddDays(twPlWeekStart, -7);
     const rows = [];
     for (let index = 0; index < 9; index += 1) {
         const weekStart = twAcadAddDays(start, index * 7);
-        const plan = byWeek.get(weekStart) || null;
+        const plansByClass = byWeek.get(weekStart) || new Map();
+        let plan = null;
+        if (twPlIsMulti()) {
+            plan = selected
+                .map(cls => plansByClass.get(cls.id) || null)
+                .find(item => item && !twPlPlanEmpty(item)) || null;
+        } else {
+            plan = plansByClass.get(twPlSelected) || null;
+        }
         const lessons = plan ? (plan.lessons || []) : [];
         const done = lessons.filter(item => item.status === 'done').length;
         const carried = lessons.filter(item => item.status === 'carried').length;
         const percent = lessons.length ? Math.round(done / lessons.length * 100) : 0;
         const isCurrent = weekStart === twPlWeekStart;
         const type = plan ? plan.week_type : 'normal';
+        let diffMark = '';
+        if (twPlIsMulti()) {
+            const baseSig = twPlPlanSignature(plan);
+            const diffNames = selected
+                .filter(cls => twPlPlanSignature(plansByClass.get(cls.id) || null) !== baseSig)
+                .map(cls => cls.name || '');
+            if (diffNames.length) {
+                diffMark = `<span class="tw-pl-ov-diff" title="${twAcadAttr(t('tw_pl_ov_diff_title').replace('{classes}', diffNames.join('、')))}">`
+                    + `<i class="fas fa-triangle-exclamation" aria-hidden="true"></i>`
+                    + `${escapeHtml(t('tw_pl_ov_diff'))}</span>`;
+            }
+        }
         const typeChip = plan
             ? `<span class="tw-pl-type is-${twAcadAttr(type)} is-chip">${escapeHtml(twPlTypeLabel(type))}</span>`
             : `<span class="tw-chip tw-pl-chip-empty">${escapeHtml(t('tw_pl_unplanned'))}</span>`;
@@ -1108,6 +1710,7 @@ function twPlRenderOverview() {
                     ${typeChip}
                     <b>${escapeHtml(plan && plan.theme ? plan.theme : t('tw_pl_no_theme'))}</b>
                     ${isCurrent ? `<span class="tw-pl-ov-now">${escapeHtml(t('tw_pl_current_week'))}</span>` : ''}
+                    ${diffMark}
                 </div>
                 <div class="tw-pl-ov-meta">
                     <span>${escapeHtml(t('tw_pl_lessons_n').replace('{n}', String(lessons.length)))}</span>
@@ -1165,10 +1768,9 @@ function twPlPrint() {
 }
 
 function twPlMarkdown() {
-    const cls = twPlCurrentClass();
     const plan = twPlCurrentPlan();
     const lines = [];
-    lines.push('# ' + (cls ? cls.name : '') + ' · ' + t('tw_pl_title'));
+    lines.push('# ' + twPlPlanTitle() + ' · ' + t('tw_pl_title'));
     lines.push('');
     const meta = [twPlFormatRange(twPlWeekStart), twPlWeekRangeLabel(twPlWeekStart),
         twPlTypeLabel(twPlCurrentType())].filter(Boolean).join(' · ');
