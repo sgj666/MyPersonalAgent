@@ -8,134 +8,141 @@
                             <header class="tw-page-head">
                                 <div>
                                     <h1 data-i18n="tw_sc_title">成绩</h1>
-                                    <p data-i18n="tw_sc_desc">建考试、录分、看分析。缺考留空，不计入统计。</p>
+                                    <p data-i18n="tw_sc_desc">新建考试，表格录入或整块粘贴；缺考与分项满分都会校验。</p>
                                 </div>
                                 <div class="tw-head-controls">
-                                    <button type="button" class="tw-btn tw-btn-primary" onclick="twScOpenExamDialog()">
-                                        <i class="fas fa-plus" aria-hidden="true"></i><span data-i18n="tw_sc_new">新建考试</span>
+                                    <button type="button" id="scores-new" class="tw-btn tw-btn-primary" onclick="twScOpenExamDialog()" disabled>
+                                        <i class="fas fa-plus" aria-hidden="true"></i><span data-i18n="tw_sc_exam_new">新建考试</span>
+                                    </button>
+                                    <button type="button" id="scores-ai-btn" class="tw-btn"
+                                            aria-haspopup="dialog" aria-controls="scores-ai-drawer" aria-expanded="false"
+                                            onclick="twAiOpenPage('scores')">
+                                        <i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i>
+                                        <span data-i18n="tw_pl_ai_assistant">AI 助手</span>
                                     </button>
                                 </div>
                             </header>
 
                             <p id="scores-status" class="tw-status" role="status"></p>
 
-                            <div class="tw-acad-split">
-                                <aside class="tw-card tw-acad-side" aria-labelledby="scores-exams-h">
-                                    <div class="tw-card-head">
-                                        <h2 id="scores-exams-h" data-i18n="tw_sc_exams">考试</h2>
-                                    </div>
-                                    <div id="scores-exam-list" class="tw-acad-list">
-                                        <div class="tw-loading" data-i18n="tw_loading">加载中…</div>
-                                    </div>
-                                </aside>
-
-                                <section class="tw-card tw-acad-main" aria-labelledby="scores-exam-h">
-                                    <div class="tw-card-head tw-acad-head">
-                                        <div>
-                                            <h2 id="scores-exam-h" data-i18n="tw_sc_pick_exam">选择一次考试</h2>
-                                            <p id="scores-meta" class="tw-hint"></p>
-                                        </div>
-                                        <div class="tw-head-controls">
-                                            <label class="tw-field tw-field-inline">
-                                                <span data-i18n="tw_c_class">班级</span>
-                                                <select id="scores-class" class="tw-select" onchange="twScClassChanged()"></select>
-                                            </label>
-                                            <button type="button" id="scores-delete" class="tw-icon-btn is-danger" onclick="twScDeleteExam()"
-                                                    disabled aria-label="删除考试" data-i18n-aria-label="tw_sc_delete">
-                                                <i class="fas fa-trash" aria-hidden="true"></i>
-                                            </button>
-                                        </div>
-                                    </div>
-
-                                    <div class="tw-segs tw-sc-segs" role="tablist" aria-label="成绩">
-                                        <button type="button" class="tw-seg" role="tab" id="scores-seg-enter"
-                                                aria-selected="true" onclick="twScSwitchTab('enter')">
-                                            <i class="fas fa-keyboard" aria-hidden="true"></i><span data-i18n="tw_sc_enter_tab">录分</span>
-                                        </button>
-                                        <button type="button" class="tw-seg" role="tab" id="scores-seg-analysis"
-                                                aria-selected="false" onclick="twScSwitchTab('analysis')">
-                                            <i class="fas fa-chart-line" aria-hidden="true"></i><span data-i18n="tw_sc_analysis_tab">分析</span>
-                                        </button>
-                                    </div>
-
-                                    <div id="scores-enter-panel" class="tw-sc-panel">
-                                        <div class="tw-sc-toolbar">
-                                            <p class="tw-hint" data-i18n="tw_sc_enter_hint">回车下移，方向键移动，可直接粘贴整块成绩。留空即为缺考。</p>
-                                            <button type="button" id="scores-save" class="tw-btn tw-btn-sm tw-btn-primary"
-                                                    onclick="twScSaveScores()" disabled>
-                                                <i class="fas fa-floppy-disk" aria-hidden="true"></i><span data-i18n="tw_sc_save">保存成绩</span>
-                                            </button>
-                                        </div>
-                                        <div id="scores-grid">
-                                            <div class="tw-empty">
-                                                <i class="fas fa-table-cells" aria-hidden="true"></i>
-                                                <p data-i18n="tw_sc_pick_exam">选择一次考试</p>
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    <div id="scores-analysis-panel" class="tw-sc-panel hidden">
-                                        <div id="scores-analysis">
-                                            <div class="tw-empty">
-                                                <i class="fas fa-chart-simple" aria-hidden="true"></i>
-                                                <p data-i18n="tw_sc_analysis_empty">录入成绩后这里显示分析。</p>
-                                            </div>
-                                        </div>
-                                    </div>
-                                </section>
+                            <div id="scores-main">
+                                <p class="tw-loading" data-i18n="tw_loading">加载中…</p>
                             </div>
 
                         </div>
                     </div>
 
-                    <!-- New exam: classes, full score, optional items. -->
+                    <!-- New / edit exam: classes, full score, optional items. -->
                     <div id="exam-dialog" class="tw-modal hidden">
                         <div class="tw-modal-scrim" onclick="twScCloseDialogs()"></div>
                         <div class="tw-modal-card" role="dialog" aria-modal="true" aria-labelledby="exam-dialog-title">
                             <div class="tw-modal-head">
-                                <h2 id="exam-dialog-title" data-i18n="tw_sc_new">新建考试</h2>
+                                <h2 id="exam-dialog-title" data-i18n="tw_sc_exam_new">新建考试</h2>
                                 <button type="button" class="tw-icon-btn" onclick="twScCloseDialogs()"
                                         data-i18n-aria-label="tw_cancel" aria-label="取消">
                                     <i class="fas fa-xmark" aria-hidden="true"></i>
                                 </button>
                             </div>
-                            <form id="exam-form" onsubmit="twScSubmitExam(event)">
-                                <label class="tw-field">
-                                    <span data-i18n="tw_sc_exam_name">考试名称</span>
-                                    <input id="exam-name" class="tw-input" type="text" maxlength="120" required
-                                           data-i18n-placeholder="tw_sc_exam_name_ph" placeholder="例如：Unit 3 单元测">
-                                </label>
+                            <form id="exam-form" class="tw-sc-form" onsubmit="twScSubmitExam(event)">
+                                <input type="hidden" id="exam-id" value="">
                                 <div class="tw-field-row">
                                     <label class="tw-field">
-                                        <span data-i18n="tw_c_date">日期</span>
-                                        <input id="exam-date" class="tw-input" type="date">
+                                        <span data-i18n="tw_sc_exam_name">考试名称</span>
+                                        <input id="exam-name" class="tw-input" type="text" maxlength="80" required autocomplete="off"
+                                               data-i18n-placeholder="tw_sc_exam_name_ph" placeholder="例如：Unit 3 单元测">
                                     </label>
                                     <label class="tw-field">
-                                        <span data-i18n="tw_c_subject">学科</span>
-                                        <input id="exam-subject" class="tw-input" type="text" maxlength="30">
+                                        <span data-i18n="tw_sc_exam_date">考试日期</span>
+                                        <input id="exam-date" class="tw-input" type="date">
                                     </label>
                                 </div>
-                                <label class="tw-field">
-                                    <span data-i18n="tw_sc_full_score">满分</span>
-                                    <input id="exam-full-score" class="tw-input" type="number" min="1" max="1000" value="100" required>
-                                </label>
-                                <fieldset class="tw-field">
-                                    <legend><span data-i18n="tw_hw_classes">班级</span></legend>
-                                    <div id="exam-class-picks" class="tw-hw-class-picks"></div>
+                                <div class="tw-field-row">
+                                    <label class="tw-field">
+                                        <span data-i18n="tw_sc_subject">学科</span>
+                                        <input id="exam-subject" class="tw-input" type="text" maxlength="20" autocomplete="off"
+                                               data-i18n-placeholder="tw_sc_subject_ph" placeholder="默认用班级学科">
+                                    </label>
+                                    <label class="tw-field">
+                                        <span data-i18n="tw_sc_full_score">满分</span>
+                                        <input id="exam-full-score" class="tw-input" type="number" min="1" max="1000" value="100"
+                                               required oninput="twScDialogChanged()">
+                                    </label>
+                                </div>
+                                <fieldset class="tw-field tw-sc-fieldset">
+                                    <legend><span data-i18n="tw_sc_classes">考试班级</span></legend>
+                                    <div id="exam-class-picks" class="tw-sc-checks"></div>
                                 </fieldset>
-                                <fieldset class="tw-field tw-sc-items-field">
+                                <fieldset class="tw-field tw-sc-fieldset">
                                     <legend><span data-i18n="tw_sc_items">分项（可选）</span></legend>
+                                    <p class="tw-hint" data-i18n="tw_sc_items_hint">分项满分合计要等于总分；不填就只录总分。</p>
                                     <div id="exam-items-box" class="tw-sc-items-box"></div>
-                                    <button type="button" class="tw-btn tw-btn-sm" onclick="twScAddItemRow()">
-                                        <i class="fas fa-plus" aria-hidden="true"></i><span data-i18n="tw_sc_add_item">添加分项</span>
-                                    </button>
+                                    <div class="tw-sc-items-foot">
+                                        <button type="button" class="tw-btn tw-btn-sm" onclick="twScAddItemRow()">
+                                            <i class="fas fa-plus" aria-hidden="true"></i><span data-i18n="tw_sc_add_item">添加分项</span>
+                                        </button>
+                                        <span id="exam-items-sum" class="tw-hint"></span>
+                                    </div>
                                 </fieldset>
-                                <p id="exam-dialog-status" class="tw-status" role="status"></p>
+                                <p id="exam-dialog-status" class="tw-sc-status" role="status"></p>
                                 <div class="tw-modal-actions">
                                     <button type="button" class="tw-btn" onclick="twScCloseDialogs()" data-i18n="tw_cancel">取消</button>
-                                    <button type="submit" class="tw-btn tw-btn-primary" data-i18n="tw_save">保存</button>
+                                    <button type="submit" id="exam-save" class="tw-btn tw-btn-primary" data-i18n="tw_save">保存</button>
                                 </div>
                             </form>
                         </div>
+                    </div>
+                    <!-- ---------- AI assistant drawer (shared plans-ai.js) ---------- -->
+                    <div id="scores-ai-layer" class="tw-pl-ai-layer hidden">
+                        <div class="tw-pl-ai-scrim" onclick="twPlAiClose()"></div>
+                        <aside id="scores-ai-drawer" class="tw-pl-ai-drawer" role="dialog" aria-modal="true"
+                               aria-labelledby="scores-ai-title" tabindex="-1">
+                            <div id="scores-ai-resize" class="tw-pl-ai-resize" role="separator"
+                                 aria-orientation="vertical" aria-label="拖动调整宽度，双击恢复"
+                                 data-i18n-aria-label="tw_pl_ai_resize"
+                                 title="拖动调整宽度，双击恢复" data-i18n-title="tw_pl_ai_resize"
+                                 aria-valuemin="380" aria-valuemax="940" aria-valuenow="470"></div>
+                            <header class="tw-pl-ai-head">
+                                <div>
+                                    <h2 id="scores-ai-title" data-i18n="tw_pl_ai_assistant">AI 助手</h2>
+                                    <p data-i18n="tw_sc_ai_scene">可以帮你分析成绩、找出薄弱项、生成教学建议</p>
+                                </div>
+                                <button type="button" class="tw-icon-btn tw-pl-ai-close" onclick="twPlAiClose()"
+                                        aria-label="关闭" data-i18n-aria-label="tw_pl_ai_close"
+                                        title="关闭" data-i18n-title="tw_pl_ai_close">
+                                    <i class="fas fa-xmark" aria-hidden="true"></i>
+                                </button>
+                            </header>
+                            <div id="scores-ai-messages" class="tw-pl-ai-messages" role="log"
+                                 aria-live="polite" aria-label="对话"></div>
+                            <div id="scores-ai-suggestions" class="tw-pl-ai-suggestions"
+                                 aria-label="推荐问题" data-i18n-aria-label="tw_pl_ai_suggestions">
+                                <p class="tw-pl-ai-empty" data-i18n="tw_sc_ai_empty">可以帮你分析这次考试、看看临界生，或给下一步教学建议。</p>
+                                <button type="button" class="tw-pl-ai-chip" onclick="twPlAiFillSuggestion(this)">
+                                    <span data-i18n="tw_sc_ai_q1">分析这次考试的整体表现</span>
+                                </button>
+                                <button type="button" class="tw-pl-ai-chip" onclick="twPlAiFillSuggestion(this)">
+                                    <span data-i18n="tw_sc_ai_q2">哪些学生需要重点关注？</span>
+                                </button>
+                                <button type="button" class="tw-pl-ai-chip" onclick="twPlAiFillSuggestion(this)">
+                                    <span data-i18n="tw_sc_ai_q3">帮我找出失分最多的分项</span>
+                                </button>
+                                <button type="button" class="tw-pl-ai-chip" onclick="twPlAiFillSuggestion(this)">
+                                    <span data-i18n="tw_sc_ai_q4">根据成绩给下一步教学建议</span>
+                                </button>
+                            </div>
+                            <form id="scores-ai-form" class="tw-pl-ai-composer" onsubmit="twPlAiOnSubmit(event)">
+                                <label class="tw-sr-only" for="scores-ai-input" data-i18n="tw_pl_ai_input_label">给 AI 助手发消息</label>
+                                <textarea id="scores-ai-input" class="tw-textarea tw-pl-ai-input" rows="2" maxlength="2000"
+                                          data-i18n-placeholder="tw_pl_ai_placeholder"
+                                          placeholder="描述你的需求，Enter 发送，Shift+Enter 换行"></textarea>
+                                <div class="tw-pl-ai-composer-row">
+                                    <span class="tw-pl-ai-hint" data-i18n="tw_sc_ai_hint">我会先读考试与成绩数据</span>
+                                    <button type="submit" id="scores-ai-send" class="tw-btn tw-btn-sm tw-btn-primary tw-pl-ai-send">
+                                        <i class="fas fa-paper-plane" aria-hidden="true"></i>
+                                        <span data-i18n="tw_pl_ai_send">发送</span>
+                                    </button>
+                                </div>
+                            </form>
+                        </aside>
                     </div>
                 </div>
