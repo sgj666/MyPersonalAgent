@@ -36,6 +36,10 @@ function twPrLoadClasses() {
         .then(data => {
             if (token !== twPrLoadToken) return;
             twPrClasses = Array.isArray(data.classes) ? data.classes : [];
+            if (typeof twPlIsMulti === 'function' && twPlIsMulti()) {
+                const baseId = twPlBaseClassId();
+                if (twPrClasses.some(c => c.id === baseId)) twPrSelected = baseId;
+            }
             if (!twPrClasses.some(c => c.id === twPrSelected)) {
                 twPrSelected = twPrClasses.length ? twPrClasses[0].id : '';
             }
@@ -131,9 +135,13 @@ function twPrRenderItems() {
     const cls = twPrCurrent();
     if (meta) {
         const totals = twPrTotals();
-        meta.textContent = cls.name + ' · ' + t('tw_pr_count')
+        let text = cls.name + ' · ' + t('tw_pr_count')
             .replace('{n}', String(twPrItems.length))
             .replace('{t}', String(totals.planned));
+        if (typeof twPlIsMulti === 'function' && twPlIsMulti()) {
+            text += ' · ' + t('tw_pl_progress_multi_hint').replace('{name}', cls.name);
+        }
+        meta.textContent = text;
     }
     const p = twPrPace();
     if (pace) {

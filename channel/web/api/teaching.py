@@ -739,7 +739,7 @@ class TeachingPlansHandler:
 
     @_endpoint
     def GET(self):
-        params = web.input(class_id='', **{'from': ''}, weeks='', agent_id='')
+        params = web.input(class_id='', class_ids='', **{'from': ''}, weeks='', agent_id='')
         store = _store(_request_agent_id(params))
         weeks = None
         raw_weeks = (getattr(params, 'weeks', '') or '').strip()
@@ -748,10 +748,15 @@ class TeachingPlansHandler:
                 weeks = int(raw_weeks)
             except ValueError:
                 raise ValueError("weeks 必须是正整数") from None
+        raw_ids = (getattr(params, 'class_ids', '') or '').strip()
+        class_ids = ([part.strip() for part in raw_ids.split(',') if part.strip()]
+                     if raw_ids else None)
         plans = store.list_plans(
-            class_id=(getattr(params, 'class_id', '') or '').strip() or None,
+            class_id=((getattr(params, 'class_id', '') or '').strip() or None)
+            if class_ids is None else None,
             from_week=(getattr(params, 'from', '') or '').strip() or None,
             weeks=weeks,
+            class_ids=class_ids,
         )
         return _ok(plans=plans)
 
@@ -817,6 +822,57 @@ class TeachingPlanWeekHandler:
         week = store.get_plan_week(class_id, params.week_start)
         progress = store.list_progress(class_id=class_id)
         return _ok(**week, progress=progress)
+
+
+class TeachingPlanGroupHandler:
+    """GET ``/api/teaching/plans/group?class_ids=&week_start=``.
+
+    Several classes' week plans at once, with the baseline plan (first
+    non-empty class, else the first selected class) and which classes differ
+    or are empty. The multi-class planner uses it to show the shared week.
+    """
+
+    @_endpoint
+    def GET(self):
+        params = web.input(class_ids='', class_id='', week_start='', agent_id='')
+        store = _store(_request_agent_id(params))
+        raw = (getattr(params, 'class_ids', '') or '').strip()
+        if raw:
+            class_ids = [part.strip() for part in raw.split(',') if part.strip()]
+        else:
+            class_ids = (getattr(params, 'class_id', '') or '').strip()
+        if not class_ids:
+            raise ValueError("class_ids 不能为空")
+        if not (getattr(params, 'week_start', '') or '').strip():
+            raise ValueError("week_start 不能为空")
+        return _ok(**store.get_plan_group(class_ids, params.week_start))
+
+
+class TeachingPlanApplyHandler:
+    """POST ``/api/teaching/plans/apply`` -- write one week to several classes.
+
+    Each class keeps its own plan document and lesson ids; the lessons list
+    replaces that week's lessons in every selected class.
+    """
+
+    @_endpoint
+    def POST(self):
+        body = _body()
+        store = _store(_request_agent_id(body))
+        unknown = set(body) - set(_PLAN_FIELDS) - {
+            "class_ids", "week_start", "lessons"} - _ADDRESSING
+        if unknown:
+            raise ValueError(f"unknown field(s): {', '.join(sorted(unknown))}")
+        if "class_ids" not in body:
+            raise ValueError("class_ids is required")
+        _require_plan_keys(body, "week_start")
+        if "lessons" not in body:
+            raise ValueError("lessons is required")
+        fields = {key: body[key] for key in _PLAN_FIELDS if key in body}
+        result = store.apply_plan(
+            body["class_ids"], body["week_start"],
+            lessons=body.get("lessons"), **fields)
+        return _ok(**result)
 
 
 class TeachingPlanLessonsHandler:
@@ -975,6 +1031,8 @@ TEACHING_URLS = (
     ('/api/teaching/progress', 'TeachingProgressHandler'),
     ('/api/teaching/plans', 'TeachingPlansHandler'),
     ('/api/teaching/plans/week', 'TeachingPlanWeekHandler'),
+    ('/api/teaching/plans/group', 'TeachingPlanGroupHandler'),
+    ('/api/teaching/plans/apply', 'TeachingPlanApplyHandler'),
     ('/api/teaching/plans/lessons/move', 'TeachingPlanLessonMoveHandler'),
     ('/api/teaching/plans/lessons', 'TeachingPlanLessonsHandler'),
     ('/api/teaching/plans/copy-week', 'TeachingPlanCopyWeekHandler'),
@@ -1006,8 +1064,10 @@ __all__ = [
     "TeachingGreetingHandler",
     "TeachingHomeworkHandler",
     "TeachingHomeworkRecordsHandler",
+    "TeachingPlanApplyHandler",
     "TeachingPlanCarryOverHandler",
     "TeachingPlanCopyWeekHandler",
+    "TeachingPlanGroupHandler",
     "TeachingPlanFromTimetableHandler",
     "TeachingPlanLessonMoveHandler",
     "TeachingPlanLessonsHandler",

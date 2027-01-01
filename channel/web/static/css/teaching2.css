@@ -1703,6 +1703,8 @@ label.tw-pl-pick { cursor: pointer; }
     #view-progress.active .tw-pl-weekhead,
     #view-progress.active .tw-pl-toolbar,
     #view-progress.active .tw-pl-overview,
+    #view-progress.active .tw-pl-shared,
+    #view-progress.active .tw-pl-diff,
     #view-progress.active .tw-pl-card-actions,
     #view-progress.active .tw-pl-dayadd,
     #view-progress.active .tw-pl-empty-actions,
@@ -1738,6 +1740,60 @@ label.tw-pl-pick { cursor: pointer; }
         -webkit-line-clamp: unset;
     }
 }
+
+/* ---------- shared planning banners and multi-class pills ---------- */
+.tw-acad-check {
+    width: 12px;
+    flex-shrink: 0;
+    font-size: 11px;
+    text-align: center;
+    color: var(--tw-accent);
+}
+.tw-acad-check.is-off { color: var(--tw-ink-3); opacity: .55; }
+.tw-pl-all-item .tw-acad-item-main { font-weight: 800; }
+
+.tw-pl-shared,
+.tw-pl-diff {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 12px;
+    border: 1px solid var(--tw-line);
+    border-radius: 12px;
+    font-size: 12.5px;
+    font-weight: 700;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+.tw-pl-shared {
+    background: var(--tw-accent-soft);
+    border-color: rgba(82, 162, 119, .45);
+    color: var(--tw-ink);
+}
+.tw-pl-shared i { margin-top: 3px; color: var(--tw-accent); }
+.tw-pl-diff {
+    background: var(--tw-card-e);
+    border-color: #C9A227;
+    color: #6F5200;
+}
+html.dark .tw-pl-diff { color: #F2D488; }
+.tw-pl-shared.hidden,
+.tw-pl-diff.hidden { display: none; }
+
+.tw-pl-ov-diff {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 7px;
+    border: 1px solid #C9A227;
+    border-radius: 999px;
+    background: var(--tw-card-e);
+    color: #6F5200;
+    font-size: 10.5px;
+    font-weight: 800;
+    white-space: nowrap;
+}
+html.dark .tw-pl-ov-diff { color: #F2D488; }
 
 /* ---------- compact class bar (frees the full width for the plan) ---------- */
 #view-progress .tw-acad-split {

@@ -429,6 +429,22 @@ def _clean_lesson_fields(fields: dict) -> dict:
     return clean
 
 
+def _clean_plan_lesson(entry) -> dict:
+    if not isinstance(entry, dict):
+        raise ValueError("lessons must contain objects")
+    unknown = set(entry) - set(_LESSON_FIELDS) - {"id"}
+    if unknown:
+        raise ValueError(f"unknown field(s): {', '.join(sorted(unknown))}")
+    fields = {key: entry[key] for key in _LESSON_FIELDS
+              if key in entry and key != "topic"}
+    clean = _clean_lesson_fields(fields)
+    if "day" not in clean:
+        raise ValueError("day is required")
+    clean["topic"] = _text_field(entry.get("topic", ""), "topic",
+                                 limit=MAX_LESSON_TOPIC)
+    return clean
+
+
 def _clean_homework(fields: dict) -> dict:
     unknown = set(fields) - set(_HOMEWORK_FIELDS) - {"class_id"}
     if unknown:
@@ -2270,10 +2286,16 @@ class TeachingStore:
 
     def list_plans(self, class_id: Optional[str] = None,
                    from_week: Optional[str] = None,
-                   weeks: Optional[int] = None) -> List[dict]:
+                   weeks: Optional[int] = None,
+                   class_ids: Optional[Iterable[str]] = None) -> List[dict]:
         with self._locked("plans", "classes"):
             plans = self._plans()
-            if class_id is not None:
+            if class_ids is not None:
+                ids = _id_list(class_ids, "class_ids")
+                self._require_classes(self._classes(), ids)
+                selected = set(ids)
+                plans = [plan for plan in plans if plan["class_id"] in selected]
+            elif class_id is not None:
                 class_id = _key(class_id, "class_id")
                 self._find(self._classes(), class_id)
                 plans = [plan for plan in plans if plan["class_id"] == class_id]
@@ -2298,6 +2320,147 @@ class TeachingStore:
             slots = self._plan_timetable_slots(self._timetable_doc(), class_id, monday)
         end = (date.fromisoformat(monday) + timedelta(days=6)).isoformat()
         return {"plan": plan, "week_start": monday, "week_end": end, "slots": slots}
+
+    @staticmethod
+    def _plan_is_empty(plan: Optional[dict]) -> bool:
+        if plan is None:
+            return True
+        return (
+            (plan.get("week_type") or "normal") == "normal"
+            and not (plan.get("theme") or "").strip()
+            and not (plan.get("goals") or "").strip()
+            and not (plan.get("notes") or "").strip()
+            and not plan.get("lessons")
+        )
+
+    @staticmethod
+    def _plan_signature(plan: Optional[dict]):
+        if TeachingStore._plan_is_empty(plan):
+            return None
+        lessons = []
+        for item in plan.get("lessons") or []:
+            lessons.append((
+                int(item.get("day") or 1),
+                item.get("period") if item.get("period") is not None else -1,
+                item.get("time_label") or "",
+                item.get("kind") or "new",
+                item.get("topic") or "",
+                item.get("objectives") or "",
+                item.get("key_points") or "",
+                item.get("activities") or "",
+                item.get("homework") or "",
+                item.get("resources") or "",
+                item.get("status") or "planned",
+                int(item.get("order") or 0),
+            ))
+        lessons.sort()
+        return (
+            plan.get("week_type") or "normal",
+            plan.get("theme") or "",
+            plan.get("goals") or "",
+            plan.get("notes") or "",
+            tuple(lessons),
+        )
+
+    def get_plan_group(self, class_ids, week_start) -> dict:
+        ids = _id_list(class_ids, "class_ids")
+        monday = _monday(week_start)
+        with self._locked("plans", "classes", "timetable", "progress"):
+            self._require_classes(self._classes(), ids)
+            plans = self._plans()
+            timetable = self._timetable_doc()
+            progress_items = self._progress()
+            entries = []
+            for class_id in ids:
+                plan = self._plan_by_week(plans, class_id, monday)
+                slots = self._plan_timetable_slots(timetable, class_id, monday)
+                progress = sorted(
+                    (item for item in progress_items
+                     if item["class_id"] == class_id),
+                    key=lambda item: (item["order"], item["updated_at"]),
+                )
+                entries.append({
+                    "class_id": class_id,
+                    "plan": plan,
+                    "slots": slots,
+                    "progress": progress,
+                })
+        base_entry = next(
+            (entry for entry in entries if not self._plan_is_empty(entry["plan"])),
+            entries[0] if entries else None,
+        )
+        base_class_id = base_entry["class_id"] if base_entry else ""
+        base_plan = base_entry["plan"] if base_entry else None
+        base_sig = self._plan_signature(base_plan)
+        different = [
+            entry["class_id"] for entry in entries
+            if self._plan_signature(entry["plan"]) != base_sig
+        ]
+        empty = [
+            entry["class_id"] for entry in entries
+            if self._plan_is_empty(entry["plan"])
+        ]
+        end = (date.fromisoformat(monday) + timedelta(days=6)).isoformat()
+        return {
+            "week_start": monday,
+            "week_end": end,
+            "classes": entries,
+            "base_class_id": base_class_id,
+            "base_plan": base_plan,
+            "empty_class_ids": empty,
+            "different_class_ids": different,
+            "has_diff": bool(different),
+        }
+
+    def apply_plan(self, class_ids, week_start, **fields) -> dict:
+        ids = _id_list(class_ids, "class_ids")
+        monday = _monday(week_start)
+        raw_lessons = fields.pop("lessons", None)
+        if raw_lessons is None:
+            raise ValueError("lessons is required")
+        if not isinstance(raw_lessons, list):
+            raise ValueError("lessons must be a list")
+        clean_plan = _clean_plan_fields(fields)
+        clean_lessons = [_clean_plan_lesson(entry) for entry in raw_lessons]
+        with self._locked("classes", "plans"):
+            self._require_classes(self._classes(), ids)
+            plans = self._plans()
+            lesson_ids = self._plan_lesson_ids(plans)
+            now = _now()
+            updated = []
+            for class_id in ids:
+                record = self._plan_by_week(plans, class_id, monday)
+                if record is None:
+                    record = self._new_plan_record(plans, class_id, monday, clean_plan)
+                    plans.append(record)
+                else:
+                    record.update(clean_plan)
+                    record["updated_at"] = now
+                replaced = []
+                for index, clean in enumerate(clean_lessons, 1):
+                    lesson_id = _new_id(lesson_ids)
+                    lesson_ids.add(lesson_id)
+                    replaced.append({
+                        "id": lesson_id,
+                        "day": clean["day"],
+                        "period": clean.get("period"),
+                        "time_label": clean.get("time_label", ""),
+                        "kind": clean.get("kind", "new"),
+                        "topic": clean.get("topic", ""),
+                        "objectives": clean.get("objectives", ""),
+                        "key_points": clean.get("key_points", ""),
+                        "activities": clean.get("activities", ""),
+                        "homework": clean.get("homework", ""),
+                        "resources": clean.get("resources", ""),
+                        "status": clean.get("status", "planned"),
+                        "order": clean.get("order", index),
+                        "updated_at": now,
+                    })
+                record["lessons"] = replaced
+                updated.append(record)
+            self._write_doc("plans", {"plans": plans})
+        end = (date.fromisoformat(monday) + timedelta(days=6)).isoformat()
+        return {"week_start": monday, "week_end": end, "plans": updated}
 
     def upsert_plan(self, class_id, week_start, **fields) -> dict:
         class_id = _key(class_id, "class_id")

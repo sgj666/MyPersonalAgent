@@ -10,9 +10,11 @@ from agent.teaching import TeachingStore
 from channel.web.api import teaching as teaching_api
 from channel.web.api.teaching import (
     TeachingClassesHandler,
+    TeachingPlanApplyHandler,
     TeachingPlanCarryOverHandler,
     TeachingPlanCopyWeekHandler,
     TeachingPlanFromTimetableHandler,
+    TeachingPlanGroupHandler,
     TeachingPlanLessonMoveHandler,
     TeachingPlanLessonsHandler,
     TeachingPlansHandler,
@@ -440,3 +442,251 @@ def test_plans_api_round_trip_isolation_and_errors(tmp_path):
                  payload={"class_id": klass["id"], "week_start": "2030-01-07"})["code"] == "not_found"
     assert _call(TeachingPlansHandler, "DELETE", workspace,
                  payload={"id": plan_id})["deleted"] is True
+
+
+# ---------------------------------------------------------------------------
+# Multi-class shared planning: apply_plan / get_plan_group / group APIs
+# ---------------------------------------------------------------------------
+
+def _lessons_payload():
+    return [
+        {"day": 1, "period": 1, "time_label": "08:00–08:40", "kind": "new",
+         "topic": "Unit 8 词汇", "objectives": "掌握单词", "key_points": "拼写",
+         "activities": "听写 → 练习", "homework": "抄写", "resources": "单词卡",
+         "status": "planned", "order": 1},
+        {"day": 3, "period": 2, "time_label": "08:50–09:30", "kind": "review",
+         "topic": "Unit 8 语法", "status": "done", "order": 2},
+    ]
+
+
+def test_apply_plan_writes_independent_copies_with_unique_lesson_ids(tmp_path):
+    store = _store(tmp_path)
+    one = _class(store, "九(9)班")
+    two = _class(store, "九(10)班")
+    three = _class(store, "九(11)班")
+    old = store.upsert_plan(one["id"], WEEK, theme="旧主题")
+    store.add_lesson({"day": 2, "topic": "旧的课"}, class_id=one["id"], week_start=WEEK)
+    store.upsert_plan(three["id"], WEEK, theme="未选班")
+
+    result = store.apply_plan(
+        [one["id"], two["id"]], WEEK, week_type="review", theme="共同主题",
+        goals="共同目标", notes="共同备注", lessons=_lessons_payload())
+    assert result["week_start"] == WEEK
+    assert [plan["class_id"] for plan in result["plans"]] == [one["id"], two["id"]]
+    assert result["plans"][0]["id"] == old["id"]  # existing plan id kept
+    assert result["plans"][1]["id"] != old["id"]
+
+    first = store.get_plan_week(one["id"], WEEK)["plan"]
+    second = store.get_plan_week(two["id"], WEEK)["plan"]
+    for plan in (first, second):
+        assert (plan["week_type"], plan["theme"], plan["goals"], plan["notes"]) == (
+            "review", "共同主题", "共同目标", "共同备注")
+        assert [item["topic"] for item in plan["lessons"]] == [
+            "Unit 8 词汇", "Unit 8 语法"]
+        assert [item["status"] for item in plan["lessons"]] == ["planned", "done"]
+        assert [item["order"] for item in plan["lessons"]] == [1, 2]
+    first_ids = {item["id"] for item in first["lessons"]}
+    second_ids = {item["id"] for item in second["lessons"]}
+    assert first_ids.isdisjoint(second_ids)
+    assert len(first_ids) == 2 and len(second_ids) == 2
+    # The old lesson was replaced, not appended.
+    assert "旧的课" not in [item["topic"] for item in first["lessons"]]
+    # Unselected class is untouched.
+    untouched = store.get_plan_week(three["id"], WEEK)["plan"]
+    assert untouched["theme"] == "未选班"
+    assert untouched["lessons"] == []
+
+    # A second apply replaces lessons again and keeps unique ids globally.
+    again = store.apply_plan(
+        [one["id"], two["id"]], WEEK, week_type="normal", theme="改",
+        goals="", notes="", lessons=[{"day": 2, "topic": "新的一节"}])
+    all_ids = [
+        item["id"] for plan in store.list_plans()
+        for item in plan["lessons"]
+    ]
+    assert len(all_ids) == len(set(all_ids))
+    assert again["plans"][0]["theme"] == "改"
+    assert len(store.get_plan_week(one["id"], WEEK)["plan"]["lessons"]) == 1
+
+
+def test_apply_plan_validation_is_atomic(tmp_path):
+    store = _store(tmp_path)
+    one = _class(store, "一班")
+    two = _class(store, "二班")
+    store.upsert_plan(one["id"], WEEK, theme="原样")
+    before = (tmp_path / "teaching" / "plans.json").read_bytes()
+
+    with pytest.raises(ValueError):
+        store.apply_plan([], WEEK, lessons=[])
+    with pytest.raises(KeyError):
+        store.apply_plan([one["id"], "missing"], WEEK, lessons=[])
+    with pytest.raises(ValueError):
+        store.apply_plan([one["id"]], "2026-02-30", lessons=[])
+    with pytest.raises(ValueError):
+        store.apply_plan([one["id"]], WEEK, lessons=[], colour="red")
+    with pytest.raises(ValueError):
+        store.apply_plan([one["id"]], WEEK, lessons="not-a-list")
+    with pytest.raises(ValueError):
+        store.apply_plan([one["id"]], WEEK, lessons=[{"topic": "无星期"}])
+    with pytest.raises(ValueError):
+        store.apply_plan([one["id"]], WEEK, lessons=[{"day": 8, "topic": "坏"}])
+    with pytest.raises(ValueError):
+        store.apply_plan([one["id"]], WEEK, lessons=[{"day": 1, "kind": "lecture"}])
+    with pytest.raises(ValueError):
+        store.apply_plan([one["id"]], WEEK, lessons=[{"day": 1, "topic": 3}])
+    with pytest.raises(ValueError):
+        store.apply_plan([one["id"]], WEEK, lessons=[{"day": 1, "extra": 1}])
+    with pytest.raises(ValueError):
+        store.apply_plan([one["id"]], WEEK, week_type="holiday", lessons=[])
+    assert (tmp_path / "teaching" / "plans.json").read_bytes() == before
+    assert store.get_plan_week(one["id"], WEEK)["plan"]["theme"] == "原样"
+    assert store.get_plan_week(two["id"], WEEK)["plan"] is None
+
+
+def test_get_plan_group_baseline_and_diff(tmp_path):
+    store = _store(tmp_path)
+    one = _class(store, "九(9)班")
+    two = _class(store, "九(10)班")
+    three = _class(store, "九(11)班")
+    store.save_timetable(
+        periods=[{"index": 1, "start": "08:00", "end": "08:40"}],
+        slots=[
+            {"class_id": one["id"], "weekday": 1, "period": 1, "mine": True},
+            {"class_id": two["id"], "weekday": 2, "period": 1, "mine": True},
+        ],
+    )
+    store.create_progress(one["id"], "Unit 8", planned_periods=3)
+
+    empty = store.get_plan_group([one["id"], two["id"]], WEEK)
+    assert empty["base_class_id"] == one["id"]
+    assert empty["has_diff"] is False
+    assert empty["empty_class_ids"] == [one["id"], two["id"]]
+    assert empty["different_class_ids"] == []
+    assert [slot["day"] for slot in empty["classes"][0]["slots"]] == [1]
+    assert [slot["day"] for slot in empty["classes"][1]["slots"]] == [2]
+    assert empty["classes"][0]["progress"][0]["topic"] == "Unit 8"
+
+    # First selected class is empty; the second non-empty class becomes baseline.
+    store.apply_plan([two["id"]], WEEK, week_type="normal", theme="基准周",
+                     goals="", notes="", lessons=_lessons_payload())
+    diff = store.get_plan_group([one["id"], two["id"], three["id"]], WEEK)
+    assert diff["base_class_id"] == two["id"]
+    assert diff["base_plan"]["theme"] == "基准周"
+    assert diff["empty_class_ids"] == [one["id"], three["id"]]
+    assert diff["different_class_ids"] == [one["id"], three["id"]]
+    assert diff["has_diff"] is True
+
+    # Identical copies (ignoring ids) report no diff.
+    store.apply_plan([one["id"], three["id"]], WEEK, week_type="normal",
+                     theme="基准周", goals="", notes="", lessons=_lessons_payload())
+    same = store.get_plan_group([one["id"], two["id"], three["id"]], WEEK)
+    assert same["has_diff"] is False
+    assert same["empty_class_ids"] == []
+    assert same["base_class_id"] == one["id"]
+
+    with pytest.raises(ValueError):
+        store.get_plan_group([], WEEK)
+    with pytest.raises(KeyError):
+        store.get_plan_group([one["id"], "missing"], WEEK)
+    with pytest.raises(ValueError):
+        store.get_plan_group([one["id"]], "bad-date")
+
+
+def test_group_apply_and_multi_week_api(tmp_path):
+    workspace = tmp_path / "ws"
+    one = _call(TeachingClassesHandler, "POST", workspace,
+                payload={"name": "九(9)班", "subject": "英语"})["class"]
+    two = _call(TeachingClassesHandler, "POST", workspace,
+                payload={"name": "九(10)班", "subject": "英语"})["class"]
+    three = _call(TeachingClassesHandler, "POST", workspace,
+                  payload={"name": "九(11)班", "subject": "英语"})["class"]
+    _call(TeachingTimetableHandler, "PUT", workspace, payload={
+        "periods": [{"index": 1, "start": "08:00", "end": "08:40"}],
+        "slots": [
+            {"class_id": one["id"], "weekday": 1, "period": 1,
+             "subject": "英语", "kind": "regular", "mine": True},
+            {"class_id": two["id"], "weekday": 2, "period": 1,
+             "subject": "英语", "kind": "regular", "mine": True},
+        ],
+        "overrides": [],
+    })
+
+    applied = _call(TeachingPlanApplyHandler, "POST", workspace, payload={
+        "class_ids": [one["id"], two["id"]], "week_start": WEEK,
+        "week_type": "review", "theme": "共同复习", "goals": "巩固",
+        "notes": "学案", "lessons": _lessons_payload(),
+    })
+    assert applied["status"] == "success"
+    assert [plan["class_id"] for plan in applied["plans"]] == [one["id"], two["id"]]
+    assert applied["plans"][0]["id"] != applied["plans"][1]["id"]
+
+    group = _call(TeachingPlanGroupHandler, "GET", workspace, query={
+        "class_ids": f"{one['id']},{two['id']}", "week_start": WEEK,
+        "agent_id": "",
+    })
+    assert group["status"] == "success"
+    assert group["base_class_id"] == one["id"]
+    assert group["has_diff"] is False
+    assert group["base_plan"]["theme"] == "共同复习"
+    assert [entry["class_id"] for entry in group["classes"]] == [one["id"], two["id"]]
+    assert [slot["day"] for slot in group["classes"][1]["slots"]] == [2]
+
+    # Empty class joined: it differs and is listed as empty.
+    group3 = _call(TeachingPlanGroupHandler, "GET", workspace, query={
+        "class_ids": f"{one['id']},{two['id']},{three['id']}",
+        "week_start": WEEK, "agent_id": "",
+    })
+    assert group3["has_diff"] is True
+    assert group3["empty_class_ids"] == [three["id"]]
+    assert group3["different_class_ids"] == [three["id"]]
+
+    # Multi-week range query returns both selected classes, not the third.
+    _call(TeachingPlanApplyHandler, "POST", workspace, payload={
+        "class_ids": [one["id"], two["id"]], "week_start": NEXT_WEEK,
+        "week_type": "normal", "theme": "下周", "goals": "", "notes": "",
+        "lessons": [],
+    })
+    listing = _call(TeachingPlansHandler, "GET", workspace, query={
+        "class_ids": f"{one['id']},{two['id']}", "from": WEEK, "weeks": "2",
+        "agent_id": "",
+    })
+    assert sorted((p["class_id"], p["week_start"]) for p in listing["plans"]) == sorted([
+        (one["id"], WEEK), (two["id"], WEEK),
+        (one["id"], NEXT_WEEK), (two["id"], NEXT_WEEK),
+    ])
+
+    # API validation keeps the console error shape.
+    assert _call(TeachingPlanApplyHandler, "POST", workspace, payload={
+        "class_ids": [], "week_start": WEEK, "lessons": [],
+    })["code"] == "bad_request"
+    assert _call(TeachingPlanApplyHandler, "POST", workspace, payload={
+        "week_start": WEEK, "lessons": [],
+    })["code"] == "bad_request"
+    assert _call(TeachingPlanApplyHandler, "POST", workspace, payload={
+        "class_ids": [one["id"], "missing"], "week_start": WEEK, "lessons": [],
+    })["code"] == "not_found"
+    assert _call(TeachingPlanApplyHandler, "POST", workspace, payload={
+        "class_ids": [one["id"]], "week_start": "2026-02-30", "lessons": [],
+    })["code"] == "bad_request"
+    assert _call(TeachingPlanApplyHandler, "POST", workspace, payload={
+        "class_ids": [one["id"]], "week_start": WEEK, "lessons": [],
+        "bogus": 1,
+    })["code"] == "bad_request"
+    assert _call(TeachingPlanApplyHandler, "POST", workspace, payload={
+        "class_ids": [one["id"]], "week_start": WEEK,
+    })["code"] == "bad_request"
+    assert _call(TeachingPlanGroupHandler, "GET", workspace, query={
+        "class_ids": "", "week_start": WEEK, "agent_id": "",
+    })["code"] == "bad_request"
+    assert _call(TeachingPlanGroupHandler, "GET", workspace, query={
+        "class_ids": one["id"], "week_start": "", "agent_id": "",
+    })["code"] == "bad_request"
+
+    # Deleting a class cascades its copies and leaves the other class intact.
+    deleted = _call(TeachingClassesHandler, "DELETE", workspace,
+                    payload={"id": one["id"]})
+    assert deleted["removed"]["plans"] == 2
+    remaining = _call(TeachingPlansHandler, "GET", workspace, query={
+        "class_id": two["id"], "agent_id": "",
+    })["plans"]
+    assert [plan["week_start"] for plan in remaining] == [WEEK, NEXT_WEEK]
