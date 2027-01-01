@@ -84,6 +84,9 @@
          theme and the teaching views keep their own look. Must stay last:
          it overrides the utility classes it restyles. -->
     <link rel="stylesheet" href="/assets/css/clay-legacy.css">
+    <!-- Desktop parity: the Electron client's tokens/shell/components, loaded
+         last so it wins over the older clay sheets. See desktop-parity.css. -->
+    <link rel="stylesheet" href="/assets/css/desktop-parity.css">
     <!-- Apply theme/lang before first paint to avoid flash of unstyled content.
          This runs synchronously in <head> so the correct class is on <html>
          before any CSS or body rendering occurs. -->
