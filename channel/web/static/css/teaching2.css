@@ -282,14 +282,10 @@ html.dark #view-scores.tw-view {
    Timetable
    ===================================================================== */
 .tw-tt-layout {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(240px, 320px);
-    gap: 18px;
-    align-items: start;
-}
-
-@media (max-width: 1080px) {
-    .tw-tt-layout { grid-template-columns: minmax(0, 1fr); }
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    align-items: stretch;
 }
 
 .tw-tt-grid-card { padding: 16px 16px 18px; }
@@ -419,14 +415,27 @@ html.dark .tw-tt-cell.is-research { background: var(--tw-urgent-soft); }
 html.dark .tw-tt-cell.is-duty { background: var(--tw-surface-2); }
 html.dark .tw-tt-kind { background: rgba(0, 0, 0, 0.28); }
 
-.tw-tt-side { display: flex; flex-direction: column; gap: 10px; }
-.tw-tt-override-head { margin-top: 8px; }
+.tw-tt-side {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    gap: 14px 24px;
+    align-items: start;
+    padding: 14px 16px;
+}
+@media (max-width: 900px) {
+    .tw-tt-side { grid-template-columns: minmax(0, 1fr); }
+}
+.tw-tt-side-block { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.tw-tt-side-block .tw-card-head { margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }
+.tw-tt-side-block .tw-card-head h2 { margin: 0; font-size: 15px; }
+.tw-tt-side-block .tw-hint { margin: 0; }
+.tw-tt-override-head { margin-top: 0; }
 
 .tw-tt-stats-table { font-size: 12.5px; }
 .tw-tt-stats-table td,
 .tw-tt-stats-table th { padding: 6px 8px; }
 
-.tw-tt-overrides { display: flex; flex-direction: column; gap: 6px; max-height: 280px; overflow-y: auto; }
+.tw-tt-overrides { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; }
 
 .tw-ov-item {
     display: flex;
